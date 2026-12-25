@@ -18,6 +18,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import com.holyvideo.app.business.HostBusinessCaller
 
 /**
  * Which still thumbnails may use the network, and in what order.
@@ -72,8 +73,8 @@ object TelegramThumbPlan {
 
     data class MessageBatch(val chatId: Long, val keys: List<String>, val messageIds: LongArray)
 
-    fun ordered(visible: List<String>, nearby: List<String>): List<String> {
-        when (val result = HostBusinessNative.call("telegramThumb.ordered", buildJsonObject {
+    fun ordered(visible: List<String>, nearby: List<String>, caller: HostBusinessCaller = HostBusinessNative): List<String> {
+        when (val result = caller.call("telegramThumb.ordered", buildJsonObject {
             put("visible", buildJsonArray { visible.forEach { add(JsonPrimitive(it)) } })
             put("nearby", buildJsonArray { nearby.forEach { add(JsonPrimitive(it)) } })
         })) {
@@ -100,8 +101,8 @@ object TelegramThumbPlan {
      * Visible grid cells can use more still workers when the playing file is
      * comfortable; keep Android's five-file default while playback is hungry.
      */
-    fun stillSlots(gridOpen: Boolean, playbackHungry: Boolean): Int {
-        when (val result = HostBusinessNative.call("telegramThumb.stillSlots", buildJsonObject {
+    fun stillSlots(gridOpen: Boolean, playbackHungry: Boolean, caller: HostBusinessCaller = HostBusinessNative): Int {
+        when (val result = caller.call("telegramThumb.stillSlots", buildJsonObject {
             put("gridOpen", gridOpen)
             put("playbackHungry", playbackHungry)
         })) {
@@ -128,9 +129,9 @@ object TelegramThumbPlan {
     fun batches(
         keys: List<String>,
         parse: (String) -> Pair<Long, Long>?,
-        limit: Int = MESSAGE_BATCH,
+        limit: Int = MESSAGE_BATCH, caller: HostBusinessCaller = HostBusinessNative
     ): List<MessageBatch> {
-        when (val result = HostBusinessNative.call("telegramThumb.batches", buildJsonObject {
+        when (val result = caller.call("telegramThumb.batches", buildJsonObject {
             put("keys", buildJsonArray { keys.forEach { add(JsonPrimitive(it)) } })
             put("limit", limit)
         })) {
@@ -186,8 +187,8 @@ object TelegramThumbPlan {
     data class Cached(val name: String, val bytes: Long, val touchedAt: Long)
 
     /** Oldest unpinned files first. Pinned names stay even when the cap cannot be met. */
-    fun victims(entries: List<Cached>, maxBytes: Long, pinned: Set<String>): List<Cached> {
-        when (val result = HostBusinessNative.call("telegramThumb.victims", buildJsonObject {
+    fun victims(entries: List<Cached>, maxBytes: Long, pinned: Set<String>, caller: HostBusinessCaller = HostBusinessNative): List<Cached> {
+        when (val result = caller.call("telegramThumb.victims", buildJsonObject {
             put("entries", buildJsonArray {
                 entries.forEach { entry ->
                     add(buildJsonObject {
@@ -381,9 +382,9 @@ object TelegramThumbPlan {
         nearby: Int,
         schedule: Schedule,
         readDelay: Int,
-        stillDelay: Int,
+        stillDelay: Int, caller: HostBusinessCaller = HostBusinessNative
     ): ScheduleResult {
-        when (val result = HostBusinessNative.call("telegramThumb.simulate", buildJsonObject {
+        when (val result = caller.call("telegramThumb.simulate", buildJsonObject {
             put("visible", visible)
             put("nearby", nearby)
             put("readParallel", schedule.readParallel)

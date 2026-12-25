@@ -23,6 +23,7 @@ import kotlinx.serialization.json.put
 import java.io.ByteArrayOutputStream
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
+import com.holyvideo.app.business.HostBusinessCaller
 
 data class ListedCatalog(
     val catalog: CatalogEntity,
@@ -30,8 +31,8 @@ data class ListedCatalog(
 )
 
 object CatalogExport {
-    fun zip(listed: List<ListedCatalog>): ByteArray {
-        when (val result = HostBusinessNative.call("catalogExport.zip", buildJsonObject {
+    fun zip(listed: List<ListedCatalog>, caller: HostBusinessCaller = HostBusinessNative): ByteArray {
+        when (val result = caller.call("catalogExport.zip", buildJsonObject {
             put("listed", buildJsonArray {
                 listed.forEach { item ->
                     add(buildJsonObject {
@@ -74,8 +75,8 @@ object CatalogExport {
         return buffer.toByteArray()
     }
 
-    fun document(catalog: CatalogEntity, posts: List<PostRecord>): String {
-        when (val result = HostBusinessNative.call("catalogExport.document", buildJsonObject {
+    fun document(catalog: CatalogEntity, posts: List<PostRecord>, caller: HostBusinessCaller = HostBusinessNative): String {
+        when (val result = caller.call("catalogExport.document", buildJsonObject {
             put("catalog", catalogEntityJson(catalog))
             put("posts", buildJsonArray { posts.forEach { add(postJson(it)) } })
         })) {
@@ -120,8 +121,8 @@ object CatalogExport {
         return root.toString() + "\n"
     }
 
-    fun postsOf(clips: List<ClipEntity>): List<PostRecord> {
-        when (val result = HostBusinessNative.call("catalogExport.postsOf", buildJsonObject {
+    fun postsOf(clips: List<ClipEntity>, caller: HostBusinessCaller = HostBusinessNative): List<PostRecord> {
+        when (val result = caller.call("catalogExport.postsOf", buildJsonObject {
             put("clips", buildJsonArray { clips.forEach { add(clipEntityJson(it)) } })
         })) {
             is HostBusinessResult.Success -> {
@@ -157,8 +158,8 @@ object CatalogExport {
         }
     }
 
-    fun entryName(title: String, fileName: String, used: MutableSet<String>): String {
-        when (val result = HostBusinessNative.call("catalogExport.entryName", buildJsonObject {
+    fun entryName(title: String, fileName: String, used: MutableSet<String>, caller: HostBusinessCaller = HostBusinessNative): String {
+        when (val result = caller.call("catalogExport.entryName", buildJsonObject {
             put("title", title)
             put("fileName", fileName)
             put("used", buildJsonArray { used.forEach { add(JsonPrimitive(it)) } })

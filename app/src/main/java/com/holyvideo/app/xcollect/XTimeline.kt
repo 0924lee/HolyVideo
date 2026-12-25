@@ -19,6 +19,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
+import com.holyvideo.app.business.HostBusinessCaller
 
 internal data class XRawVideo(
     val mediaType: String,
@@ -65,8 +66,8 @@ internal object XTimeline {
         """(?i)(?:https?://)?(?:www\.|mobile\.)?(?:x\.com|twitter\.com)/(?:[A-Za-z0-9_]{1,15}|i/web)/status(?:es)?/([0-9]+)""",
     )
 
-    fun user(root: JsonObject): XUserProfile? {
-        when (val outcome = HostBusinessNative.call("xTimeline.user", buildJsonObject { put("root", root.toString()) })) {
+    fun user(root: JsonObject, caller: HostBusinessCaller = HostBusinessNative): XUserProfile? {
+        when (val outcome = caller.call("xTimeline.user", buildJsonObject { put("root", root.toString()) })) {
             is HostBusinessResult.Success -> {
                 val mapped = outcome.strictMap("xTimeline.user") { toXUserProfileOrNull(it) }
                 if (mapped.isSuccess) return mapped.getOrThrow()
@@ -90,8 +91,8 @@ internal object XTimeline {
         return XUserProfile(id, name.removePrefix("@"), locked)
     }
 
-    fun page(root: JsonElement, includeNestedReposts: Boolean = false): XTimelinePage {
-        when (val outcome = HostBusinessNative.call("xTimeline.page", buildJsonObject {
+    fun page(root: JsonElement, includeNestedReposts: Boolean = false, caller: HostBusinessCaller = HostBusinessNative): XTimelinePage {
+        when (val outcome = caller.call("xTimeline.page", buildJsonObject {
             put("root", root.toString())
             put("includeNestedReposts", includeNestedReposts)
         })) {
@@ -199,8 +200,8 @@ internal object XTimeline {
      * Unwrap a TweetResultByRestId response. The linked post may be wrapped in
      * TweetWithVisibilityResults, be a retweet, or only quote the post with the video.
      */
-    fun linkedTweet(root: JsonObject): XLinkedTweet? {
-        when (val outcome = HostBusinessNative.call("xTimeline.linkedTweet", buildJsonObject { put("root", root.toString()) })) {
+    fun linkedTweet(root: JsonObject, caller: HostBusinessCaller = HostBusinessNative): XLinkedTweet? {
+        when (val outcome = caller.call("xTimeline.linkedTweet", buildJsonObject { put("root", root.toString()) })) {
             is HostBusinessResult.Success -> {
                 val mapped = outcome.strictMap("xTimeline.linkedTweet") { toXLinkedTweetOrNull(it) }
                 if (mapped.isSuccess) return mapped.getOrThrow()

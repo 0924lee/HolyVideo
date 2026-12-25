@@ -16,6 +16,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import com.holyvideo.app.business.HostBusinessCaller
 
 /**
  * Same-source season switching metadata from SourceVideoDetail / SourceVideoCard.
@@ -27,8 +28,8 @@ object CmsSeasons {
         """(?i)(?:\s*[-–—_:：·.|/]?\s*第\s*[0-9零一二三四五六七八九十百两]+\s*[季部]|(?<![A-Za-z])season\s*\d{1,3}|(?<![A-Za-z])s\s*\d{1,2})\s*$""",
     )
 
-    fun isVideoSeason(item: CmsItem): Boolean {
-        when (val result = HostBusinessNative.call("cmsSeasons.isVideoSeason", buildJsonObject {
+    fun isVideoSeason(item: CmsItem, caller: HostBusinessCaller = HostBusinessNative): Boolean {
+        when (val result = caller.call("cmsSeasons.isVideoSeason", buildJsonObject {
             put("item", cmsItemJson(item))
         })) {
             is HostBusinessResult.Success -> {
@@ -50,8 +51,8 @@ object CmsSeasons {
             item.name.isNotBlank()
     }
 
-    fun sameSeries(seriesId: String, item: CmsItem): Boolean {
-        when (val result = HostBusinessNative.call("cmsSeasons.sameSeries", buildJsonObject {
+    fun sameSeries(seriesId: String, item: CmsItem, caller: HostBusinessCaller = HostBusinessNative): Boolean {
+        when (val result = caller.call("cmsSeasons.sameSeries", buildJsonObject {
             put("seriesId", seriesId)
             put("item", cmsItemJson(item))
         })) {
@@ -72,8 +73,8 @@ object CmsSeasons {
         return series.isNotEmpty() && isVideoSeasonLegacy(item) && item.seriesId.trim() == series
     }
 
-    fun label(item: CmsItem): String {
-        when (val result = HostBusinessNative.call("cmsSeasons.label", buildJsonObject {
+    fun label(item: CmsItem, caller: HostBusinessCaller = HostBusinessNative): String {
+        when (val result = caller.call("cmsSeasons.label", buildJsonObject {
             put("item", cmsItemJson(item))
         })) {
             is HostBusinessResult.Success -> {
@@ -94,8 +95,8 @@ object CmsSeasons {
     }
 
     /** Search text for discovering same-series cards when only series_id is declared. */
-    fun query(title: String): String {
-        when (val result = HostBusinessNative.call("cmsSeasons.query", buildJsonObject { put("title", title) })) {
+    fun query(title: String, caller: HostBusinessCaller = HostBusinessNative): String {
+        when (val result = caller.call("cmsSeasons.query", buildJsonObject { put("title", title) })) {
             is HostBusinessResult.Success -> {
                 val mapped = result.strictMap("cmsSeasons.query") { expectStringValue(it, "cmsSeasons.query") }
                 if (mapped.isSuccess) return mapped.getOrThrow()
@@ -115,8 +116,8 @@ object CmsSeasons {
         return stripped.ifBlank { text }
     }
 
-    fun selectedIndex(options: List<CmsItem>, vodId: String): Int {
-        when (val result = HostBusinessNative.call("cmsSeasons.selectedIndex", buildJsonObject {
+    fun selectedIndex(options: List<CmsItem>, vodId: String, caller: HostBusinessCaller = HostBusinessNative): Int {
+        when (val result = caller.call("cmsSeasons.selectedIndex", buildJsonObject {
             put("vodIds", buildJsonArray { options.forEach { add(JsonPrimitive(it.vodId)) } })
             put("vodId", vodId)
         })) {
@@ -145,8 +146,8 @@ object CmsSeasons {
      * Ordered season list for the detail page. Returns empty unless at least two
      * usable entries exist, so sources without season metadata keep the old page.
      */
-    fun options(detail: CmsDetail, extra: List<CmsItem> = emptyList()): List<CmsItem> {
-        when (val result = HostBusinessNative.call("cmsSeasons.options", buildJsonObject {
+    fun options(detail: CmsDetail, extra: List<CmsItem> = emptyList(), caller: HostBusinessCaller = HostBusinessNative): List<CmsItem> {
+        when (val result = caller.call("cmsSeasons.options", buildJsonObject {
             put("detail", cmsDetailJson(detail))
             put("extra", buildJsonArray { extra.forEach { add(cmsItemJson(it)) } })
         })) {

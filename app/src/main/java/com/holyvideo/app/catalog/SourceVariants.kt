@@ -21,6 +21,7 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlin.math.abs
+import com.holyvideo.app.business.HostBusinessCaller
 
 /**
  * One real media URL from a catalog. Dimensions and bitrate are copied from
@@ -105,8 +106,8 @@ object SourceVariants {
         .thenByDescending { it.bitRate }
         .thenBy { it.url }
 
-    fun cleanLabel(raw: String): String {
-        when (val result = HostBusinessNative.call("sourceVariants.cleanLabel", buildJsonObject { put("raw", raw) })) {
+    fun cleanLabel(raw: String, caller: HostBusinessCaller = HostBusinessNative): String {
+        when (val result = caller.call("sourceVariants.cleanLabel", buildJsonObject { put("raw", raw) })) {
             is HostBusinessResult.Success -> {
                 val mapped = result.strictMap("sourceVariants.cleanLabel") {
                     expectStringValue(it, "sourceVariants.cleanLabel")
@@ -132,9 +133,9 @@ object SourceVariants {
         bestUrl: String,
         width: Int,
         height: Int,
-        bitRate: Int,
+        bitRate: Int, caller: HostBusinessCaller = HostBusinessNative
     ): List<SourceVariant> {
-        when (val result = HostBusinessNative.call("sourceVariants.normalize", buildJsonObject {
+        when (val result = caller.call("sourceVariants.normalize", buildJsonObject {
             put("raw", buildJsonArray { raw.forEach { add(variantJson(it)) } })
             put("bestUrl", bestUrl)
             put("width", width)
@@ -187,8 +188,12 @@ object SourceVariants {
         return chosen.sortedWith(rank)
     }
 
-    fun select(variants: List<SourceVariant>, tier: QualityTier): SourceVariant? {
-        when (val result = callChoice("sourceVariants.select", variants, tier)) {
+    fun select(
+        variants: List<SourceVariant>,
+        tier: QualityTier,
+        caller: HostBusinessCaller = HostBusinessNative,
+    ): SourceVariant? {
+        when (val result = callChoice("sourceVariants.select", variants, tier, caller)) {
             is HostBusinessResult.Success -> {
                 val mapped = result.strictMap("sourceVariants.select") { toSourceVariantOrNull(it) }
                 if (mapped.isSuccess) return mapped.getOrThrow()
@@ -203,8 +208,8 @@ object SourceVariants {
         return chooseLegacy(variants.filter { it.url.startsWith("http://") || it.url.startsWith("https://") }, tier)
     }
 
-    private fun callChoice(op: String, variants: List<SourceVariant>, tier: QualityTier): HostBusinessResult {
-        return HostBusinessNative.call(op, buildJsonObject {
+    private fun callChoice(op: String, variants: List<SourceVariant>, tier: QualityTier, caller: HostBusinessCaller = HostBusinessNative): HostBusinessResult {
+        return caller.call(op, buildJsonObject {
             put("variants", buildJsonArray { variants.forEach { add(variantJson(it)) } })
             put("tier", buildJsonObject {
                 put("kind", tier.kind)
@@ -217,8 +222,12 @@ object SourceVariants {
      * Same ranking as [select], and also accepts a session Telegram file url.
      * Those urls are not catalog addresses and are never written by [normalize].
      */
-    fun choose(variants: List<SourceVariant>, tier: QualityTier): SourceVariant? {
-        when (val result = callChoice("sourceVariants.choose", variants, tier)) {
+    fun choose(
+        variants: List<SourceVariant>,
+        tier: QualityTier,
+        caller: HostBusinessCaller = HostBusinessNative,
+    ): SourceVariant? {
+        when (val result = callChoice("sourceVariants.choose", variants, tier, caller)) {
             is HostBusinessResult.Success -> {
                 val mapped = result.strictMap("sourceVariants.choose") { toSourceVariantOrNull(it) }
                 if (mapped.isSuccess) return mapped.getOrThrow()
@@ -267,8 +276,8 @@ object SourceVariants {
         return url.startsWith("holyvideo-pp://")
     }
 
-    fun encode(variants: List<SourceVariant>): String {
-        when (val result = HostBusinessNative.call("sourceVariants.encode", buildJsonObject {
+    fun encode(variants: List<SourceVariant>, caller: HostBusinessCaller = HostBusinessNative): String {
+        when (val result = caller.call("sourceVariants.encode", buildJsonObject {
             put("variants", buildJsonArray { variants.forEach { add(variantJson(it)) } })
         })) {
             is HostBusinessResult.Success -> {
@@ -300,8 +309,8 @@ object SourceVariants {
         return array.toString()
     }
 
-    fun decode(raw: String?): List<SourceVariant> {
-        when (val result = HostBusinessNative.call("sourceVariants.decode", buildJsonObject {
+    fun decode(raw: String?, caller: HostBusinessCaller = HostBusinessNative): List<SourceVariant> {
+        when (val result = caller.call("sourceVariants.decode", buildJsonObject {
             if (raw == null) put("raw", JsonNull) else put("raw", raw)
         })) {
             is HostBusinessResult.Success -> {

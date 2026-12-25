@@ -16,6 +16,7 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import com.holyvideo.app.business.HostBusinessCaller
 
 data class SubscriptionSite(
     val key: String,
@@ -47,8 +48,8 @@ object SubscriptionParser {
 
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
-    fun looksLike(text: String): Boolean {
-        when (val result = HostBusinessNative.call("subscription.looksLike", buildJsonObject { put("text", text) })) {
+    fun looksLike(text: String, caller: HostBusinessCaller = HostBusinessNative): Boolean {
+        when (val result = caller.call("subscription.looksLike", buildJsonObject { put("text", text) })) {
             is HostBusinessResult.Success -> {
                 val mapped = result.strictMap("subscription.looksLike") {
                     expectBooleanValue(it, "subscription.looksLike")
@@ -67,8 +68,8 @@ object SubscriptionParser {
         return root["sites"] is JsonArray
     }
 
-    fun parse(text: String, allowHttp: Boolean = false): SubscriptionDraft {
-        when (val result = HostBusinessNative.call("subscription.parse", buildJsonObject {
+    fun parse(text: String, allowHttp: Boolean = false, caller: HostBusinessCaller = HostBusinessNative): SubscriptionDraft {
+        when (val result = caller.call("subscription.parse", buildJsonObject {
             put("text", text)
             put("allowHttp", allowHttp)
         })) {
@@ -143,8 +144,8 @@ object SubscriptionParser {
         return SubscriptionDraft(items, httpSkipped, deduped, rejected, overLimit, listed, listOf(text))
     }
 
-    fun merge(texts: List<String>, allowHttp: Boolean = false): SubscriptionDraft {
-        when (val result = HostBusinessNative.call("subscription.merge", buildJsonObject {
+    fun merge(texts: List<String>, allowHttp: Boolean = false, caller: HostBusinessCaller = HostBusinessNative): SubscriptionDraft {
+        when (val result = caller.call("subscription.merge", buildJsonObject {
             put("texts", buildJsonArray { texts.forEach { add(JsonPrimitive(it)) } })
             put("allowHttp", allowHttp)
         })) {

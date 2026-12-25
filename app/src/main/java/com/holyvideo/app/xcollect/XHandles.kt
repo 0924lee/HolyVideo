@@ -9,6 +9,7 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import java.net.URI
+import com.holyvideo.app.business.HostBusinessCaller
 
 /**
  * Turns the 「从 X 生成」 field into one screen name.
@@ -110,8 +111,8 @@ object XHandles {
         "widgets",
     )
 
-    fun normalize(raw: String): String {
-        when (val result = HostBusinessNative.call("xHandles.normalize", buildJsonObject { put("raw", raw) })) {
+    fun normalize(raw: String, caller: HostBusinessCaller = HostBusinessNative): String {
+        when (val result = caller.call("xHandles.normalize", buildJsonObject { put("raw", raw) })) {
             is HostBusinessResult.Success -> {
                 val mapped = result.strictMap("xHandles.normalize") {
                     expectStringValue(it, "xHandles.normalize")
@@ -134,8 +135,8 @@ object XHandles {
     }
 
     /** Blank is allowed. Anything else must be digits, including ids longer than a screen name. */
-    fun userId(raw: String): String {
-        when (val result = HostBusinessNative.call("xHandles.userId", buildJsonObject { put("raw", raw) })) {
+    fun userId(raw: String, caller: HostBusinessCaller = HostBusinessNative): String {
+        when (val result = caller.call("xHandles.userId", buildJsonObject { put("raw", raw) })) {
             is HostBusinessResult.Success -> {
                 val mapped = result.strictMap("xHandles.userId") {
                     expectStringValue(it, "xHandles.userId")

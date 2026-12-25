@@ -14,6 +14,7 @@ import java.util.Base64
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import com.holyvideo.app.business.HostBusinessCaller
 
 /**
  * Stable media-cache keys for CMS plugin playback.
@@ -41,8 +42,8 @@ internal object CmsPlayCacheKey {
 
     private data class NormalizedUrl(val clear: Boolean, val base: String, val stripped: String)
 
-    private fun normalizeNative(url: String): NormalizedUrl? {
-        return when (val result = HostBusinessNative.call("cmsPlayCacheKey.normalizeUrl", buildJsonObject {
+    private fun normalizeNative(url: String, caller: HostBusinessCaller = HostBusinessNative): NormalizedUrl? {
+        return when (val result = caller.call("cmsPlayCacheKey.normalizeUrl", buildJsonObject {
             put("url", url)
         })) {
             is HostBusinessResult.Success -> {
@@ -68,9 +69,10 @@ internal object CmsPlayCacheKey {
         vodId: String,
         lineIndex: Int,
         episodeIndex: Int,
+        caller: HostBusinessCaller = HostBusinessNative,
     ) {
         if (url.isBlank() || catalogId.isBlank() || vodId.isBlank()) return
-        val normalized = normalizeNative(url) ?: run {
+        val normalized = normalizeNative(url, caller) ?: run {
             rememberEpisodeLegacy(url, catalogId, vodId, lineIndex, episodeIndex)
             return
         }
@@ -111,9 +113,9 @@ internal object CmsPlayCacheKey {
     }
 
     /** Disk / cross-resolve key for [url] (may include the CENC clear suffix). */
-    fun stable(url: String): String {
+    fun stable(url: String, caller: HostBusinessCaller = HostBusinessNative): String {
         if (url.isBlank()) return url
-        val normalized = normalizeNative(url) ?: return stableLegacy(url)
+        val normalized = normalizeNative(url, caller) ?: return stableLegacy(url)
         val episode = episodeByUrl[normalized.base] ?: episodeByUrl[normalized.stripped]
         val core = if (episode != null) {
             "ep:$episode"
@@ -136,8 +138,8 @@ internal object CmsPlayCacheKey {
         return if (clear) core + CLEAR_SUFFIX else core
     }
 
-    fun shouldPersistToDisk(url: String, contentType: String, bytes: ByteArray): Boolean {
-        when (val result = HostBusinessNative.call("cmsPlayCacheKey.shouldPersist", buildJsonObject {
+    fun shouldPersistToDisk(url: String, contentType: String, bytes: ByteArray, caller: HostBusinessCaller = HostBusinessNative): Boolean {
+        when (val result = caller.call("cmsPlayCacheKey.shouldPersist", buildJsonObject {
             put("url", url)
             put("contentType", contentType)
             put("bytesBase64", Base64.getEncoder().encodeToString(bytes))
@@ -166,8 +168,8 @@ internal object CmsPlayCacheKey {
         return text.contains("#EXT-X-ENDLIST", ignoreCase = true)
     }
 
-    fun stripClear(url: String): String {
-        when (val result = HostBusinessNative.call("cmsPlayCacheKey.stripClear", buildJsonObject { put("url", url) })) {
+    fun stripClear(url: String, caller: HostBusinessCaller = HostBusinessNative): String {
+        when (val result = caller.call("cmsPlayCacheKey.stripClear", buildJsonObject { put("url", url) })) {
             is HostBusinessResult.Success -> {
                 val mapped = result.strictMap("cmsPlayCacheKey.stripClear") {
                     expectStringValue(it, "cmsPlayCacheKey.stripClear")
@@ -185,8 +187,8 @@ internal object CmsPlayCacheKey {
         return if (idx >= 0) url.substring(0, idx) else url
     }
 
-    fun stripVolatileQuery(url: String): String {
-        when (val result = HostBusinessNative.call("cmsPlayCacheKey.stripVolatileQuery", buildJsonObject {
+    fun stripVolatileQuery(url: String, caller: HostBusinessCaller = HostBusinessNative): String {
+        when (val result = caller.call("cmsPlayCacheKey.stripVolatileQuery", buildJsonObject {
             put("url", url)
         })) {
             is HostBusinessResult.Success -> {

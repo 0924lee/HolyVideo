@@ -14,10 +14,20 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
 /** Outcome of one coarse-grained Rust host-business call. */
-internal sealed interface HostBusinessResult {
+sealed interface HostBusinessResult {
     data class Success(val data: JsonElement) : HostBusinessResult
     data class Failure(val kind: String, val message: String) : HostBusinessResult
     data object Unavailable : HostBusinessResult
+}
+
+/**
+ * Strategy parameter for one host-business call. Production passes the immutable
+ * [HostBusinessNative] singleton; tests pass a pure caller that returns a crafted
+ * result for one op and delegates the rest to production. No mutable global hook
+ * exists on the production call path.
+ */
+fun interface HostBusinessCaller {
+    fun call(op: String, payload: JsonObject): HostBusinessResult
 }
 
 /**
@@ -25,17 +35,13 @@ internal sealed interface HostBusinessResult {
  * Loading failures and native/fallback failures are reported as [HostBusinessResult.Unavailable]
  * so every caller can fall back to the unchanged Kotlin implementation.
  */
-internal object HostBusinessNative {
+internal object HostBusinessNative : HostBusinessCaller {
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
     private val loaded = AtomicBoolean(false)
     private val shapeFallbacks = AtomicInteger(0)
     @Volatile private var attempted = false
     @Volatile var lastError: String? = null
         private set
-
-    /** Test-only seam for proving malformed Success envelopes fall back to Kotlin. */
-    @Volatile
-    internal var testCallOverride: ((String, JsonObject) -> HostBusinessResult?)? = null
 
     fun isAvailable(): Boolean = load()
 
@@ -87,10 +93,7 @@ internal object HostBusinessNative {
         return null
     }
 
-    fun call(op: String, payload: JsonObject): HostBusinessResult {
-        testCallOverride?.let { override ->
-            override(op, payload)?.let { return it }
-        }
+    override fun call(op: String, payload: JsonObject): HostBusinessResult {
         if (!load()) return HostBusinessResult.Unavailable
         return try {
             val raw = nativeCall(op, payload.toString()) ?: run {

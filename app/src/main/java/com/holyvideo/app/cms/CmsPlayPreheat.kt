@@ -28,6 +28,7 @@ import java.util.concurrent.TimeoutException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import com.holyvideo.app.business.HostBusinessCaller
 
 /**
  * Process-wide play-URL + media-head warm for CMS / plugin playback.
@@ -65,10 +66,10 @@ internal object CmsPlayPreheat {
 
     fun peek(key: String): PluginPlayResult? = resolved[key]
 
-    fun put(key: String, play: PluginPlayResult) {
+    fun put(key: String, play: PluginPlayResult, caller: HostBusinessCaller = HostBusinessNative) {
         if (key.isBlank() || play.url.isBlank()) return
         resolved[key] = play
-        rememberCacheKey(key, play.url)
+        rememberCacheKey(key, play.url, caller)
         while (resolved.size > 24) {
             val victim = resolved.keys.firstOrNull { it != key } ?: break
             resolved.remove(victim)
@@ -82,8 +83,8 @@ internal object CmsPlayPreheat {
         val episodeIndex: Int,
     )
 
-    private fun rememberCacheKey(key: String, url: String) {
-        when (val result = HostBusinessNative.call("cmsPlayPreheat.parseCacheKey", buildJsonObject {
+    private fun rememberCacheKey(key: String, url: String, caller: HostBusinessCaller = HostBusinessNative) {
+        when (val result = caller.call("cmsPlayPreheat.parseCacheKey", buildJsonObject {
             put("key", key)
         })) {
             is HostBusinessResult.Success -> {
@@ -382,7 +383,7 @@ internal object CmsPlayPreheat {
         }
     }
 
-    internal fun warmPlan(play: PluginPlayResult, apiOrigin: String, attachSite: Boolean): WarmPlan? {
+    internal fun warmPlan(play: PluginPlayResult, apiOrigin: String, attachSite: Boolean, caller: HostBusinessCaller = HostBusinessNative): WarmPlan? {
         val payload = buildJsonObject {
             put("url", play.url)
             val decrypt = play.decrypt
@@ -393,7 +394,7 @@ internal object CmsPlayPreheat {
             put("extraHeaders", headerArray(CmsPlayHeaders.extra(play.url).entries))
             put("playHeaders", headerArray(play.headers.entries))
         }
-        return when (val result = HostBusinessNative.call("cmsPlayPreheat.planWarm", payload)) {
+        return when (val result = caller.call("cmsPlayPreheat.planWarm", payload)) {
             is HostBusinessResult.Success -> {
                 val mapped = result.strictMap("cmsPlayPreheat.planWarm") { data ->
                     val obj = expectJsonObject(data, "cmsPlayPreheat.planWarm")

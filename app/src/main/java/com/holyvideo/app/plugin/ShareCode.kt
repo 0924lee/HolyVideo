@@ -14,6 +14,7 @@ import java.io.ByteArrayOutputStream
 import java.util.Base64
 import java.util.zip.GZIPInputStream
 import java.util.zip.GZIPOutputStream
+import com.holyvideo.app.business.HostBusinessCaller
 
 /**
  * Offline wrapper for one plugin package.
@@ -27,8 +28,8 @@ object ShareCode {
 
     fun matches(text: String): Boolean = text.trim().startsWith(PREFIX)
 
-    fun encode(json: String): String {
-        when (val result = HostBusinessNative.call("share.encode", buildJsonObject { put("json", json) })) {
+    fun encode(json: String, caller: HostBusinessCaller = HostBusinessNative): String {
+        when (val result = caller.call("share.encode", buildJsonObject { put("json", json) })) {
             is HostBusinessResult.Success -> {
                 val mapped = result.strictMap("share.encode") { expectStringValue(it, "share.encode") }
                 if (mapped.isSuccess) return mapped.getOrThrow()
@@ -48,8 +49,8 @@ object ShareCode {
         return PREFIX + body
     }
 
-    fun decode(text: String): String {
-        when (val result = HostBusinessNative.call("share.decode", buildJsonObject { put("text", text) })) {
+    fun decode(text: String, caller: HostBusinessCaller = HostBusinessNative): String {
+        when (val result = caller.call("share.decode", buildJsonObject { put("text", text) })) {
             is HostBusinessResult.Success -> {
                 val mapped = result.strictMap("share.decode") { expectStringValue(it, "share.decode") }
                 if (mapped.isSuccess) return mapped.getOrThrow()
@@ -68,8 +69,8 @@ object ShareCode {
         return decodeBodyLegacy(body)
     }
 
-    fun decodeBody(body: String): String {
-        when (val result = HostBusinessNative.call("share.decodeBody", buildJsonObject { put("body", body) })) {
+    fun decodeBody(body: String, caller: HostBusinessCaller = HostBusinessNative): String {
+        when (val result = caller.call("share.decodeBody", buildJsonObject { put("body", body) })) {
             is HostBusinessResult.Success -> {
                 val mapped = result.strictMap("share.decodeBody") { expectStringValue(it, "share.decodeBody") }
                 if (mapped.isSuccess) return mapped.getOrThrow()

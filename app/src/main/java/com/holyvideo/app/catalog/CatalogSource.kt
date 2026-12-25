@@ -16,6 +16,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import com.holyvideo.app.business.HostBusinessCaller
 
 enum class SourceKind {
     X,
@@ -67,8 +68,8 @@ object CatalogSource {
         """(?i)https?://(?:www\.)?(?:mobile\.)?(?:x|twitter|fxtwitter|vxtwitter)\.com/([A-Za-z0-9_]{1,15})/status/\d+""",
     )
 
-    fun resolve(document: SourceDocument, preferStored: Boolean): ResolvedSource {
-        when (val result = HostBusinessNative.call("catalogSource.resolve", buildJsonObject {
+    fun resolve(document: SourceDocument, preferStored: Boolean, caller: HostBusinessCaller = HostBusinessNative): ResolvedSource {
+        when (val result = caller.call("catalogSource.resolve", buildJsonObject {
             put("document", sourceDocumentJson(document))
             put("preferStored", preferStored)
         })) {
@@ -94,8 +95,8 @@ object CatalogSource {
         return inferred
     }
 
-    fun configure(raw: String): ResolvedSource {
-        when (val result = HostBusinessNative.call("catalogSource.configure", buildJsonObject { put("raw", raw) })) {
+    fun configure(raw: String, caller: HostBusinessCaller = HostBusinessNative): ResolvedSource {
+        when (val result = caller.call("catalogSource.configure", buildJsonObject { put("raw", raw) })) {
             is HostBusinessResult.Success -> {
                 val mapped = result.strictMap("catalogSource.configure") { toResolvedSource(it) }
                 if (mapped.isSuccess) return mapped.getOrThrow()
@@ -117,8 +118,8 @@ object CatalogSource {
         return ResolvedSource(SourceKind.X, handles, "")
     }
 
-    fun label(platform: String, handles: List<String>): String {
-        when (val result = HostBusinessNative.call("catalogSource.label", buildJsonObject {
+    fun label(platform: String, handles: List<String>, caller: HostBusinessCaller = HostBusinessNative): String {
+        when (val result = caller.call("catalogSource.label", buildJsonObject {
             put("platform", platform)
             put("handles", buildJsonArray { handles.forEach { add(JsonPrimitive(it)) } })
         })) {
@@ -151,8 +152,8 @@ object CatalogSource {
         else -> "未识别来源"
     }
 
-    fun encodeAccounts(handles: List<String>): String {
-        when (val result = HostBusinessNative.call("catalogSource.encodeAccounts", buildJsonObject {
+    fun encodeAccounts(handles: List<String>, caller: HostBusinessCaller = HostBusinessNative): String {
+        when (val result = caller.call("catalogSource.encodeAccounts", buildJsonObject {
             put("handles", buildJsonArray { handles.forEach { add(JsonPrimitive(it)) } })
         })) {
             is HostBusinessResult.Success -> {
@@ -169,8 +170,8 @@ object CatalogSource {
 
     internal fun encodeAccountsLegacy(handles: List<String>): String = handles.joinToString("\n")
 
-    fun decodeAccounts(raw: String): List<String> {
-        when (val result = HostBusinessNative.call("catalogSource.decodeAccounts", buildJsonObject { put("raw", raw) })) {
+    fun decodeAccounts(raw: String, caller: HostBusinessCaller = HostBusinessNative): List<String> {
+        when (val result = caller.call("catalogSource.decodeAccounts", buildJsonObject { put("raw", raw) })) {
             is HostBusinessResult.Success -> {
                 val mapped = result.strictMap("catalogSource.decodeAccounts") {
                     expectStringList(it, "catalogSource.decodeAccounts")

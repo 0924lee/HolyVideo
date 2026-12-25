@@ -15,6 +15,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import java.net.URI
 import java.net.URLDecoder
+import com.holyvideo.app.business.HostBusinessCaller
 
 sealed class ImportDecision {
     data class Plugin(val document: PluginDocument) : ImportDecision()
@@ -33,8 +34,8 @@ sealed class ImportDecision {
 object ImportFormatRouter {
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
-    fun route(raw: String): ImportDecision {
-        when (val result = HostBusinessNative.call("import.route", buildJsonObject { put("raw", raw) })) {
+    fun route(raw: String, caller: HostBusinessCaller = HostBusinessNative): ImportDecision {
+        when (val result = caller.call("import.route", buildJsonObject { put("raw", raw) })) {
             is HostBusinessResult.Success -> {
                 val mapped = result.strictMap("import.route") { toImportDecision(it) }
                 if (mapped.isSuccess) return mapped.getOrThrow()

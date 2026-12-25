@@ -29,6 +29,7 @@ import androidx.media3.datasource.cache.CacheWriter
 import tv.danmaku.ijk.media.exo2.ExoSourceManager
 import java.io.InterruptedIOException
 import java.util.concurrent.Executors
+import com.holyvideo.app.business.HostBusinessCaller
 
 /**
  * Pulls the first chunk of the next HTTP clip into the same Media3 cache GSY
@@ -163,8 +164,11 @@ class NeighborPreloader(context: Context) {
         /** Floor used when the selected rung has no real bitrate. */
         internal const val NEIGHBOR_PRELOAD_BYTES = NeighborStartup.FLOOR_BYTES
 
-        internal fun nativePreloadPlan(targets: List<NeighborTarget>, headers: Map<String, String>): PlannedPreload? =
-            planNeighborPreload(targets, headers)
+        internal fun nativePreloadPlan(
+            targets: List<NeighborTarget>,
+            headers: Map<String, String>,
+            caller: HostBusinessCaller = HostBusinessNative,
+        ): PlannedPreload? = planNeighborPreload(targets, headers, caller)
     }
 }
 
@@ -212,7 +216,7 @@ internal data class PlannedPreload(
     val requestHeaders: Map<String, String>,
 )
 
-internal fun planNeighborPreload(targets: List<NeighborTarget>, headers: Map<String, String>): PlannedPreload? {
+internal fun planNeighborPreload(targets: List<NeighborTarget>, headers: Map<String, String>, caller: HostBusinessCaller = HostBusinessNative): PlannedPreload? {
     val payload = buildJsonObject {
         put("targets", buildJsonArray { targets.forEach { add(neighborTargetJson(it)) } })
         put("headers", buildJsonArray {
@@ -225,7 +229,7 @@ internal fun planNeighborPreload(targets: List<NeighborTarget>, headers: Map<Str
         })
         put("defaultAgent", MediaHeaders.USER_AGENT)
     }
-    return when (val result = HostBusinessNative.call("neighbor.preloadPlan", payload)) {
+    return when (val result = caller.call("neighbor.preloadPlan", payload)) {
         is HostBusinessResult.Success -> {
             val mapped = result.strictMap("neighbor.preloadPlan") { data ->
                 val obj = expectJsonObject(data, "neighbor.preloadPlan")

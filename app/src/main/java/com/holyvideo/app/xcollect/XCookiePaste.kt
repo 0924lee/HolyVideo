@@ -20,6 +20,7 @@ import java.net.URLDecoder
 import java.time.Instant
 import java.time.OffsetDateTime
 import java.time.format.DateTimeParseException
+import com.holyvideo.app.business.HostBusinessCaller
 
 internal data class ParsedLogin(
     val session: XSession,
@@ -40,8 +41,8 @@ internal object XCookiePaste {
     private val json = Json { ignoreUnknownKeys = true }
     private val kept = setOf("auth_token", "ct0")
 
-    fun parse(text: String, now: Instant): ParsedLogin {
-        when (val result = HostBusinessNative.call("xCookie.parse", buildJsonObject {
+    fun parse(text: String, now: Instant, caller: HostBusinessCaller = HostBusinessNative): ParsedLogin {
+        when (val result = caller.call("xCookie.parse", buildJsonObject {
             put("text", text)
             put("nowEpochMs", now.toEpochMilli())
         })) {
@@ -91,9 +92,9 @@ internal object XCookiePaste {
         ct0: String,
         saved: XSession?,
         remember: Boolean,
-        now: Instant,
+        now: Instant, caller: HostBusinessCaller = HostBusinessNative
     ): LoginChoice {
-        when (val result = HostBusinessNative.call("xCookie.choose", buildJsonObject {
+        when (val result = caller.call("xCookie.choose", buildJsonObject {
             put("paste", paste)
             put("authToken", authToken)
             put("ct0", ct0)

@@ -13,6 +13,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
+import com.holyvideo.app.business.HostBusinessCaller
 
 data class TelegramCollectResult(
     val json: String,
@@ -28,9 +29,9 @@ object TelegramCatalog {
         title: String,
         username: String,
         chatId: Long,
-        videos: List<TelegramVideoMessage>,
+        videos: List<TelegramVideoMessage>, caller: HostBusinessCaller = HostBusinessNative
     ): String {
-        when (val result = HostBusinessNative.call("telegram.document", buildJsonObject {
+        when (val result = caller.call("telegram.document", buildJsonObject {
             put("title", title)
             put("username", username)
             put("chatId", chatId)
@@ -81,8 +82,8 @@ object TelegramCatalog {
      * The resource card uses the newest post, the same post [document] puts first.
      * Import asks for that one still so the card does not stay on the blurry mini.
      */
-    fun coverMediaKey(videos: List<TelegramVideoMessage>): String {
-        when (val result = HostBusinessNative.call("telegram.coverMediaKey", buildJsonObject {
+    fun coverMediaKey(videos: List<TelegramVideoMessage>, caller: HostBusinessCaller = HostBusinessNative): String {
+        when (val result = caller.call("telegram.coverMediaKey", buildJsonObject {
             put("videos", buildJsonArray { videos.forEach { add(telegramVideoJson(it)) } })
         })) {
             is HostBusinessResult.Success -> {
@@ -109,8 +110,8 @@ object TelegramCatalog {
         return TelegramRef.mediaKey(newest.chatId, newest.messageId)
     }
 
-    fun refreshTarget(username: String, chatId: Long): String {
-        when (val result = HostBusinessNative.call("telegram.refreshTarget", buildJsonObject {
+    fun refreshTarget(username: String, chatId: Long, caller: HostBusinessCaller = HostBusinessNative): String {
+        when (val result = caller.call("telegram.refreshTarget", buildJsonObject {
             put("username", username)
             put("chatId", chatId)
         })) {
@@ -133,8 +134,8 @@ object TelegramCatalog {
         return if (name.isNotBlank()) "@$name" else chatId.toString()
     }
 
-    fun summarize(title: String, kept: Int, blocked: Int, complete: Boolean): String {
-        when (val result = HostBusinessNative.call("telegram.summarize", buildJsonObject {
+    fun summarize(title: String, kept: Int, blocked: Int, complete: Boolean, caller: HostBusinessCaller = HostBusinessNative): String {
+        when (val result = caller.call("telegram.summarize", buildJsonObject {
             put("title", title)
             put("kept", kept)
             put("blocked", blocked)

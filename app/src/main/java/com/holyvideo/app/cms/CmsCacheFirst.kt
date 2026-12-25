@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import com.holyvideo.app.business.HostBusinessCaller
 
 /**
  * A fresh cache is shown at once. The network refresh follows, and a failed
@@ -50,7 +51,7 @@ internal object IdempotentRetry {
         throw last ?: IllegalStateException("retry")
     }
 
-    fun retriable(error: Throwable): Boolean {
+    fun retriable(error: Throwable, caller: HostBusinessCaller = HostBusinessNative): Boolean {
         val cancellation = error is CancellationException
         val timeout = error is CmsError.Timeout
         val network = error is CmsError.Network
@@ -60,7 +61,7 @@ internal object IdempotentRetry {
         } else {
             CmsConnector.recoverable(error)
         }
-        when (val result = HostBusinessNative.call("cmsCacheFirst.retriable", buildJsonObject {
+        when (val result = caller.call("cmsCacheFirst.retriable", buildJsonObject {
             put("cancellation", cancellation)
             put("timeout", timeout)
             put("network", network)

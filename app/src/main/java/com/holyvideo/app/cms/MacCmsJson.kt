@@ -17,6 +17,7 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.longOrNull
+import com.holyvideo.app.business.HostBusinessCaller
 
 data class CmsCategory(val typeId: String, val typeName: String)
 
@@ -75,8 +76,8 @@ object MacCmsJson {
 
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
-    fun categories(text: String): List<CmsCategory> {
-        when (val result = HostBusinessNative.call("macCms.categories", buildJsonObject { put("text", text) })) {
+    fun categories(text: String, caller: HostBusinessCaller = HostBusinessNative): List<CmsCategory> {
+        when (val result = caller.call("macCms.categories", buildJsonObject { put("text", text) })) {
             is HostBusinessResult.Success -> {
                 val mapped = result.strictMap("macCms.categories") { data ->
                     expectJsonArray(data, "macCms.categories").map(::toCmsCategory)
@@ -102,8 +103,8 @@ object MacCmsJson {
         }
     }
 
-    fun page(text: String, api: String): CmsPage {
-        when (val result = HostBusinessNative.call("macCms.page", buildJsonObject {
+    fun page(text: String, api: String, caller: HostBusinessCaller = HostBusinessNative): CmsPage {
+        when (val result = caller.call("macCms.page", buildJsonObject {
             put("text", text)
             put("api", api)
         })) {
@@ -134,8 +135,8 @@ object MacCmsJson {
         )
     }
 
-    fun detail(text: String, api: String, vodId: String): CmsDetail {
-        when (val result = HostBusinessNative.call("macCms.detail", buildJsonObject {
+    fun detail(text: String, api: String, vodId: String, caller: HostBusinessCaller = HostBusinessNative): CmsDetail {
+        when (val result = caller.call("macCms.detail", buildJsonObject {
             put("text", text)
             put("api", api)
             put("vodId", vodId)

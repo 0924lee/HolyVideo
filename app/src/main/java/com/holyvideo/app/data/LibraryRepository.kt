@@ -63,6 +63,7 @@ import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
 import java.nio.charset.Charset
 import java.nio.charset.CodingErrorAction
+import com.holyvideo.app.business.HostBusinessCaller
 
 data class ImportFile(
     val displayName: String,
@@ -901,8 +902,8 @@ private fun FeedClip.toEntity(catalogId: String): ClipEntity = ClipEntity(
 )
 
 
-internal fun libraryDedupeRows(rows: List<ClipEntity>): List<ClipEntity> {
-    when (val result = HostBusinessNative.call("libraryRepository.dedupe", buildJsonObject {
+internal fun libraryDedupeRows(rows: List<ClipEntity>, caller: HostBusinessCaller = HostBusinessNative): List<ClipEntity> {
+    when (val result = caller.call("libraryRepository.dedupe", buildJsonObject {
         put("rows", buildJsonArray { rows.forEach { add(clipEntityJson(it)) } })
     })) {
         is HostBusinessResult.Success -> {
@@ -931,8 +932,8 @@ internal fun libraryDedupeRowsLegacy(rows: List<ClipEntity>): List<ClipEntity> {
     )
 }
 
-internal fun librarySideShelf(platform: String): Boolean {
-    when (val result = HostBusinessNative.call("libraryRepository.sideShelf", buildJsonObject {
+internal fun librarySideShelf(platform: String, caller: HostBusinessCaller = HostBusinessNative): Boolean {
+    when (val result = caller.call("libraryRepository.sideShelf", buildJsonObject {
         put("platform", platform)
     })) {
         is HostBusinessResult.Success -> {
@@ -951,8 +952,8 @@ internal fun librarySideShelfLegacy(platform: String): Boolean {
     return platform == "maccms" || platform == PluginRepository.PLATFORM || platform == "park"
 }
 
-internal fun libraryPreferredCatalogId(catalogs: List<CatalogEntity>): String {
-    when (val result = HostBusinessNative.call("libraryRepository.preferredCatalogId", buildJsonObject {
+internal fun libraryPreferredCatalogId(catalogs: List<CatalogEntity>, caller: HostBusinessCaller = HostBusinessNative): String {
+    when (val result = caller.call("libraryRepository.preferredCatalogId", buildJsonObject {
         put("catalogs", buildJsonArray {
             catalogs.forEach {
                 add(buildJsonObject {

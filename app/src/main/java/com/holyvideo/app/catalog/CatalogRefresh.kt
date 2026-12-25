@@ -21,6 +21,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import com.holyvideo.app.business.HostBusinessCaller
 
 data class RefreshItemResult(
     val kind: RefreshKind,
@@ -67,9 +68,9 @@ object CatalogRefresh {
         existing: List<ClipEntity>,
         incoming: List<ClipEntity>,
         complete: Boolean,
-        kind: RefreshKind,
+        kind: RefreshKind, caller: HostBusinessCaller = HostBusinessNative
     ): RefreshWrite {
-        when (val result = HostBusinessNative.call("catalogRefresh.writeFor", buildJsonObject {
+        when (val result = caller.call("catalogRefresh.writeFor", buildJsonObject {
             put("existing", buildJsonArray { existing.forEach { add(clipEntityJson(it)) } })
             put("incoming", buildJsonArray { incoming.forEach { add(clipEntityJson(it)) } })
             put("complete", complete)
@@ -112,8 +113,8 @@ object CatalogRefresh {
         return RefreshWrite(clips, removed)
     }
 
-    fun rowAfter(catalog: CatalogEntity, clips: List<ClipEntity>, now: Long): CatalogEntity {
-        when (val result = HostBusinessNative.call("catalogRefresh.rowAfter", buildJsonObject {
+    fun rowAfter(catalog: CatalogEntity, clips: List<ClipEntity>, now: Long, caller: HostBusinessCaller = HostBusinessNative): CatalogEntity {
+        when (val result = caller.call("catalogRefresh.rowAfter", buildJsonObject {
             put("catalog", catalogEntityJson(catalog))
             put("clips", buildJsonArray { clips.forEach { add(clipEntityJson(it)) } })
             put("now", now)
@@ -137,8 +138,8 @@ object CatalogRefresh {
         )
     }
 
-    fun note(progress: BatchProgress, kind: RefreshKind): BatchProgress {
-        when (val result = HostBusinessNative.call("catalogRefresh.note", buildJsonObject {
+    fun note(progress: BatchProgress, kind: RefreshKind, caller: HostBusinessCaller = HostBusinessNative): BatchProgress {
+        when (val result = caller.call("catalogRefresh.note", buildJsonObject {
             put("progress", buildJsonObject {
                 put("succeeded", progress.succeeded)
                 put("retained", progress.retained)

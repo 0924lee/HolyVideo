@@ -7,6 +7,7 @@ import com.holyvideo.app.business.invalidShape
 import com.holyvideo.app.business.strictMap
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import com.holyvideo.app.business.HostBusinessCaller
 
 internal object NeighborStartup {
     const val FLOOR_BYTES = 768L * 1024L
@@ -25,8 +26,8 @@ internal object NeighborStartup {
     /** Previous item. The same sample loads 1000ms behind. */
     const val BEHIND_MS = 1_500L
 
-    fun bytes(bitRate: Int, ahead: Boolean): Long {
-        when (val result = HostBusinessNative.call("neighbor.startupBytes", buildJsonObject {
+    fun bytes(bitRate: Int, ahead: Boolean, caller: HostBusinessCaller = HostBusinessNative): Long {
+        when (val result = caller.call("neighbor.startupBytes", buildJsonObject {
             put("bitRate", bitRate)
             put("ahead", ahead)
         })) {
@@ -53,8 +54,8 @@ internal object NeighborStartup {
     }
 
     /** Network bytes still required so [wanted] bytes from the start are in cache. */
-    fun hole(cachedBytes: Long, wanted: Long): Long {
-        when (val result = HostBusinessNative.call("neighbor.hole", buildJsonObject {
+    fun hole(cachedBytes: Long, wanted: Long, caller: HostBusinessCaller = HostBusinessNative): Long {
+        when (val result = caller.call("neighbor.hole", buildJsonObject {
             put("cachedBytes", cachedBytes)
             put("wanted", wanted)
         })) {

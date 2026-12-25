@@ -1,3 +1,4 @@
+use crate::error::{BizError, BizResult};
 use crate::json_compat::kotlin_double_or_null;
 use base64::Engine;
 use regex::Regex;
@@ -421,6 +422,50 @@ pub fn canonical_uri(uri: &JavaUri) -> String {
     format!("{}://{}{}{}{}", scheme, host, port_text, path, query)
 }
 
+fn has_empty_authority(text: &str) -> bool {
+    if let Some(pos) = text.find("://") {
+        let rest = &text[pos + 3..];
+        let end = rest.find(|c| c == '/' || c == '?' || c == '#').unwrap_or(rest.len());
+        return rest[..end].is_empty();
+    }
+    false
+}
+
+pub fn normalize_list_url(raw: &str) -> BizResult<String> {
+    let mut text = raw.trim().to_string();
+    if text.is_empty() {
+        return Err(BizError::cms_rejected("请输入订阅清单地址。"));
+    }
+    if text.starts_with("//") {
+        text = format!("https:{}", text);
+    }
+    if !text.contains("://") {
+        text = format!("https://{}", text);
+    }
+    if has_empty_authority(&text) {
+        return Err(BizError::cms_rejected("地址无法解析。"));
+    }
+    let uri = parse_java_uri(&text).map_err(|_| BizError::cms_rejected("地址无法解析。"))?;
+    if let Some(user_info) = &uri.user_info {
+        if !user_info.trim().is_empty() {
+            return Err(BizError::cms_rejected("地址里不能带用户名或密码。"));
+        }
+    }
+    match uri.scheme.clone().unwrap_or_default().to_lowercase().as_str() {
+        "http" => return Err(BizError::cms_rejected("只接受 HTTPS 清单地址，不会改成明文 HTTP。")),
+        "https" => {}
+        _ => return Err(BizError::cms_rejected("只接受 HTTPS 清单地址。")),
+    }
+    let host = uri.host.clone().unwrap_or_default().trim().to_string();
+    if host.is_empty() {
+        return Err(BizError::cms_rejected("地址没有主机名。"));
+    }
+    if blocked_host(&host) {
+        return Err(BizError::cms_rejected("不能拉取内网或本机地址。"));
+    }
+    Ok(canonical_uri(&uri))
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ApiClass {
     Https(String),
@@ -432,6 +477,9 @@ pub fn classify_api(raw: &str) -> ApiClass {
     let text = raw.trim();
     if text.is_empty() {
         return ApiClass::Rejected("地址是空的".into());
+    }
+    if has_empty_authority(text) {
+        return ApiClass::Rejected("地址无法解析".into());
     }
     let uri = match parse_java_uri(text) {
         Ok(uri) => uri,

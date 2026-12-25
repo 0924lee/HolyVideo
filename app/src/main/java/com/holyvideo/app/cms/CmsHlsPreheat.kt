@@ -15,6 +15,7 @@ import java.net.URI
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
+import com.holyvideo.app.business.HostBusinessCaller
 
 /**
  * HLS playlist / key / init / segment warm and a small sliding lookahead.
@@ -164,8 +165,8 @@ internal object CmsHlsPreheat {
         }
     }
 
-    fun extractTargets(playlistText: String, playlistUrl: String, initialSegments: Int = INITIAL_SEGMENTS): Targets {
-        when (val result = HostBusinessNative.call("cmsHls.extractTargets", buildJsonObject {
+    fun extractTargets(playlistText: String, playlistUrl: String, initialSegments: Int = INITIAL_SEGMENTS, caller: HostBusinessCaller = HostBusinessNative): Targets {
+        when (val result = caller.call("cmsHls.extractTargets", buildJsonObject {
             put("playlistText", playlistText)
             put("playlistUrl", playlistUrl)
             put("initialSegments", initialSegments)
@@ -274,8 +275,8 @@ internal object CmsHlsPreheat {
         CmsRangeCache.put(url, 0L, body, total, contentType)
     }
 
-    fun guessType(url: String, body: ByteArray): String {
-        when (val result = HostBusinessNative.call("cmsHls.guessType", buildJsonObject {
+    fun guessType(url: String, body: ByteArray, caller: HostBusinessCaller = HostBusinessNative): String {
+        when (val result = caller.call("cmsHls.guessType", buildJsonObject {
             put("url", url)
             put("isPlaylist", CmsContentSniffer.isPlaylist(body))
         })) {

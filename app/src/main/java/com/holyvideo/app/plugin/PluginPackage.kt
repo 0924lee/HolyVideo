@@ -22,6 +22,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
+import com.holyvideo.app.business.HostBusinessCaller
 
 data class PluginChip(val id: String, val label: String, val sorts: List<PluginSort> = emptyList())
 
@@ -168,8 +169,8 @@ object PluginPreview {
 object PluginPackageParser {
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
-    fun looksLikePackage(text: String): Boolean {
-        when (val result = HostBusinessNative.call("pluginPackage.looksLikePackage", buildJsonObject { put("text", text) })) {
+    fun looksLikePackage(text: String, caller: HostBusinessCaller = HostBusinessNative): Boolean {
+        when (val result = caller.call("pluginPackage.looksLikePackage", buildJsonObject { put("text", text) })) {
             is HostBusinessResult.Success -> {
                 val mapped = result.strictMap("pluginPackage.looksLikePackage") {
                     expectBooleanValue(it, "pluginPackage.looksLikePackage")
@@ -187,8 +188,8 @@ object PluginPackageParser {
         return hasPackageKeys(root)
     }
 
-    fun parse(text: String): PluginDocument {
-        when (val result = HostBusinessNative.call("pluginPackage.parse", buildJsonObject { put("text", text) })) {
+    fun parse(text: String, caller: HostBusinessCaller = HostBusinessNative): PluginDocument {
+        when (val result = caller.call("pluginPackage.parse", buildJsonObject { put("text", text) })) {
             is HostBusinessResult.Success -> {
                 val mapped = result.strictMap("pluginPackage.parse") { toPluginDocument(it) }
                 if (mapped.isSuccess) return mapped.getOrThrow()
@@ -285,8 +286,8 @@ object PluginPackageParser {
         return true
     }
 
-    fun looksLikeBundle(text: String): Boolean {
-        when (val result = HostBusinessNative.call("pluginPackage.looksLikeBundle", buildJsonObject { put("text", text) })) {
+    fun looksLikeBundle(text: String, caller: HostBusinessCaller = HostBusinessNative): Boolean {
+        when (val result = caller.call("pluginPackage.looksLikeBundle", buildJsonObject { put("text", text) })) {
             is HostBusinessResult.Success -> {
                 val mapped = result.strictMap("pluginPackage.looksLikeBundle") {
                     expectBooleanValue(it, "pluginPackage.looksLikeBundle")
@@ -308,8 +309,8 @@ object PluginPackageParser {
      * Expands a plaza-style bundle. Sources that fail to parse are skipped;
      * at least one valid plugin is required.
      */
-    fun parseBundle(text: String): Pair<List<PluginDocument>, List<String>> {
-        when (val result = HostBusinessNative.call("pluginPackage.parseBundle", buildJsonObject { put("text", text) })) {
+    fun parseBundle(text: String, caller: HostBusinessCaller = HostBusinessNative): Pair<List<PluginDocument>, List<String>> {
+        when (val result = caller.call("pluginPackage.parseBundle", buildJsonObject { put("text", text) })) {
             is HostBusinessResult.Success -> {
                 val mapped = result.strictMap("pluginPackage.parseBundle") { toPluginBundle(it) }
                 if (mapped.isSuccess) return mapped.getOrThrow()

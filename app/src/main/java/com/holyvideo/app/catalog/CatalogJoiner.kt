@@ -19,10 +19,11 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import com.holyvideo.app.business.HostBusinessCaller
 
 object CatalogJoiner {
-    fun build(posts: List<PostRecord>, playables: Map<String, List<VideoAsset>> = emptyMap()): ClipBuild {
-        when (val result = HostBusinessNative.call("catalogJoiner.build", buildJsonObject {
+    fun build(posts: List<PostRecord>, playables: Map<String, List<VideoAsset>> = emptyMap(), caller: HostBusinessCaller = HostBusinessNative): ClipBuild {
+        when (val result = caller.call("catalogJoiner.build", buildJsonObject {
             put("posts", buildJsonArray { posts.forEach { add(postJson(it)) } })
             put("playables", buildJsonArray {
                 playables.forEach { (postId, assets) ->
@@ -78,8 +79,8 @@ object CatalogJoiner {
         )
     }
 
-    fun indexOf(posts: List<PostRecord>): Map<String, List<VideoAsset>> {
-        when (val result = HostBusinessNative.call("catalogJoiner.indexOf", buildJsonObject {
+    fun indexOf(posts: List<PostRecord>, caller: HostBusinessCaller = HostBusinessNative): Map<String, List<VideoAsset>> {
+        when (val result = caller.call("catalogJoiner.indexOf", buildJsonObject {
             put("posts", buildJsonArray { posts.forEach { add(postJson(it)) } })
         })) {
             is HostBusinessResult.Success -> {
@@ -156,8 +157,8 @@ object CatalogJoiner {
         )
     }
 
-    fun newestFirst(clips: List<FeedClip>): List<FeedClip> {
-        when (val result = HostBusinessNative.call("catalogJoiner.newestFirst", buildJsonObject {
+    fun newestFirst(clips: List<FeedClip>, caller: HostBusinessCaller = HostBusinessNative): List<FeedClip> {
+        when (val result = caller.call("catalogJoiner.newestFirst", buildJsonObject {
             put("clips", buildJsonArray { clips.forEach { add(feedClipJson(it)) } })
         })) {
             is HostBusinessResult.Success -> {

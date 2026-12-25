@@ -19,6 +19,7 @@ import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
+import com.holyvideo.app.business.HostBusinessCaller
 
 /**
  * Decides when an HTTP neighbor prefetch may start. The current HTTP clip
@@ -182,8 +183,8 @@ internal class HttpNeighborPrefetch(
         fired = false
     }
 
-    internal fun httpOnly(neighbors: List<NeighborTarget>): List<NeighborTarget> {
-        when (val result = HostBusinessNative.call("neighbor.httpOnly", buildJsonObject {
+    internal fun httpOnly(neighbors: List<NeighborTarget>, caller: HostBusinessCaller = HostBusinessNative): List<NeighborTarget> {
+        when (val result = caller.call("neighbor.httpOnly", buildJsonObject {
             put("neighbors", buildJsonArray { neighbors.forEach { add(neighborTargetJson(it)) } })
         })) {
             is HostBusinessResult.Success -> {

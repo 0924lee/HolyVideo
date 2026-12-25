@@ -30,9 +30,11 @@ import com.holyvideo.app.cms.CmsMediaHeadCache
 import com.holyvideo.app.cms.CmsPlayCacheKey
 import com.holyvideo.app.cms.CmsPlayDecrypt
 import com.holyvideo.app.cms.CmsPlayPreheat
+import com.holyvideo.app.cms.CmsProxy
 import com.holyvideo.app.cms.CmsSearchMerge
 import com.holyvideo.app.cms.CmsSeasons
 import com.holyvideo.app.cms.CmsTagDirectory
+import com.holyvideo.app.cms.CmsUrls
 import com.holyvideo.app.cms.cmsBrowsePlanData
 import com.holyvideo.app.cms.cmsBrowsePlanLegacy
 import com.holyvideo.app.cms.cmsSearchPlanData
@@ -127,26 +129,24 @@ class HostBusinessShapeFallbackTest {
         val wrongString = JsonObject(mapOf("value" to JsonPrimitive("not-a-string")))
 
         // ShareCode
-        fallback("share.encode", wrongObject, { ShareCode.encodeLegacy("""{"a":1}""") }, { ShareCode.encode("""{"a":1}""") })
-        fallback("share.decode", wrongString, { ShareCode.decodeLegacy(share) }, { ShareCode.decode(share) })
-        fallback("share.decodeBody", wrongObject, { ShareCode.decodeBodyLegacy(shareBody) }, { ShareCode.decodeBody(shareBody) })
+        fallback("share.encode", wrongObject, { ShareCode.encodeLegacy("""{"a":1}""") },{ caller -> ShareCode.encode("""{"a":1}""", caller = caller) })
+        fallback("share.decode", wrongString, { ShareCode.decodeLegacy(share) },{ caller -> ShareCode.decode(share, caller = caller) })
+        fallback("share.decodeBody", wrongObject, { ShareCode.decodeBodyLegacy(shareBody) },{ caller -> ShareCode.decodeBody(shareBody, caller = caller) })
 
         // Import router
-        fallback("import.route", wrongObject, { ImportFormatRouter.routeLegacy(pack) }, { ImportFormatRouter.route(pack) })
+        fallback("import.route", wrongObject, { ImportFormatRouter.routeLegacy(pack) },{ caller -> ImportFormatRouter.route(pack, caller = caller) })
         fallback(
             "import.route",
             buildJsonObject {
                 put("kind", "Plugin")
                 put("document", JsonNull)
             },
-            { ImportFormatRouter.routeLegacy(pack) },
-            { ImportFormatRouter.route(pack) },
-        )
-        fallback("import.route", buildJsonObject { put("kind", "Unknown") }, { ImportFormatRouter.routeLegacy(pack) }, { ImportFormatRouter.route(pack) })
+            { ImportFormatRouter.routeLegacy(pack) },{ caller -> ImportFormatRouter.route(pack, caller = caller) })
+        fallback("import.route", buildJsonObject { put("kind", "Unknown") }, { ImportFormatRouter.routeLegacy(pack) },{ caller -> ImportFormatRouter.route(pack, caller = caller) })
 
         // SubscriptionParser
-        fallback("subscription.looksLike", wrongObject, { SubscriptionParser.looksLikeLegacy(subscription) }, { SubscriptionParser.looksLike(subscription) })
-        fallback("subscription.parse", wrongString, { SubscriptionParser.parseLegacy(subscription) }, { SubscriptionParser.parse(subscription) })
+        fallback("subscription.looksLike", wrongObject, { SubscriptionParser.looksLikeLegacy(subscription) },{ caller -> SubscriptionParser.looksLike(subscription, caller = caller) })
+        fallback("subscription.parse", wrongString, { SubscriptionParser.parseLegacy(subscription) },{ caller -> SubscriptionParser.parse(subscription, caller = caller) })
         fallback(
             "subscription.merge",
             buildJsonObject {
@@ -157,57 +157,55 @@ class HostBusinessShapeFallbackTest {
                 put("overLimit", 0)
                 put("listedApis", JsonArray(emptyList()))
             },
-            { SubscriptionParser.mergeLegacy(listOf(subscription)) },
-            { SubscriptionParser.merge(listOf(subscription)) },
-        )
+            { SubscriptionParser.mergeLegacy(listOf(subscription)) },{ caller -> SubscriptionParser.merge(listOf(subscription), caller = caller) })
 
         // PluginPackageParser
-        fallback("pluginPackage.looksLikePackage", JsonPrimitive("true"), { PluginPackageParser.looksLikePackageLegacy(pack) }, { PluginPackageParser.looksLikePackage(pack) })
-        fallback("pluginPackage.parse", wrongObject, { PluginPackageParser.parseLegacy(pack) }, { PluginPackageParser.parse(pack) })
-        fallback("pluginPackage.looksLikeBundle", JsonArray(emptyList()), { PluginPackageParser.looksLikeBundleLegacy(bundle) }, { PluginPackageParser.looksLikeBundle(bundle) })
-        fallback("pluginPackage.parseBundle", wrongObject, { PluginPackageParser.parseBundleLegacy(bundle) }, { PluginPackageParser.parseBundle(bundle) })
+        fallback("pluginPackage.looksLikePackage", JsonPrimitive("true"), { PluginPackageParser.looksLikePackageLegacy(pack) },{ caller -> PluginPackageParser.looksLikePackage(pack, caller = caller) })
+        fallback("pluginPackage.parse", wrongObject, { PluginPackageParser.parseLegacy(pack) },{ caller -> PluginPackageParser.parse(pack, caller = caller) })
+        fallback("pluginPackage.looksLikeBundle", JsonArray(emptyList()), { PluginPackageParser.looksLikeBundleLegacy(bundle) },{ caller -> PluginPackageParser.looksLikeBundle(bundle, caller = caller) })
+        fallback("pluginPackage.parseBundle", wrongObject, { PluginPackageParser.parseBundleLegacy(bundle) },{ caller -> PluginPackageParser.parseBundle(bundle, caller = caller) })
 
         // CatalogParsers
         val md = "| 账号 | 帖子 |\n| --- | --- |\n| u | https://x.com/u/status/9 |"
         val csv = "账号,标题,原帖\nA,cap,https://x.com/A/status/5\n"
         val jsonCatalog = """{"posts":[{"id":"1","account":"a","url":"https://x.com/a/status/1"}]}"""
-        fallback("catalog.parseFile", wrongObject, { CatalogParsers.parseFileLegacy("a.md", md) }, { CatalogParsers.parseFile("a.md", md) })
-        fallback("catalog.parseJson", wrongObject, { CatalogParsers.parseJsonLegacy("a.json", jsonCatalog) }, { CatalogParsers.parseJson("a.json", jsonCatalog) })
-        fallback("catalog.parseMarkdown", wrongObject, { CatalogParsers.parseMarkdownLegacy("a.md", md) }, { CatalogParsers.parseMarkdown("a.md", md) })
-        fallback("catalog.parseCsv", wrongObject, { CatalogParsers.parseCsvLegacy("a.csv", csv) }, { CatalogParsers.parseCsv("a.csv", csv) })
-        fallback("catalog.parseCsvRows", JsonObject(emptyMap()), { CatalogParsers.parseCsvRowsLegacy(csv) }, { CatalogParsers.parseCsvRows(csv) })
-        fallback("catalog.parseCsvRows", JsonArray(listOf(JsonPrimitive("not-row"))), { CatalogParsers.parseCsvRowsLegacy(csv) }, { CatalogParsers.parseCsvRows(csv) })
-        fallback("catalog.parseCsvRows", JsonArray(listOf(JsonArray(listOf(JsonPrimitive(1))))), { CatalogParsers.parseCsvRowsLegacy(csv) }, { CatalogParsers.parseCsvRows(csv) })
-        fallback("catalog.suggestName", wrongObject, { CatalogParsers.suggestNameLegacy("a.json", emptyList(), "") }, { CatalogParsers.suggestName("a.json", emptyList(), "") })
-        fallback("catalog.groupName", wrongObject, { CatalogParsers.groupNameLegacy(emptyList()) }, { CatalogParsers.groupName(emptyList()) })
-        fallback("catalog.canonicalPostUrl", wrongObject, { CatalogParsers.canonicalPostUrlLegacy("u", "1", "") }, { CatalogParsers.canonicalPostUrl("u", "1", "") })
-        fallback("catalog.parseStatus", JsonPrimitive("not-array"), { CatalogParsers.parseStatusLegacy("https://x.com/u/status/9") }, { CatalogParsers.parseStatus("https://x.com/u/status/9") })
-        fallback("catalog.parseStatus", JsonArray(listOf(JsonPrimitive("u"))), { CatalogParsers.parseStatusLegacy("https://x.com/u/status/9") }, { CatalogParsers.parseStatus("https://x.com/u/status/9") })
-        fallback("catalog.parseStatus", JsonArray(listOf(JsonPrimitive(1), JsonPrimitive("9"))), { CatalogParsers.parseStatusLegacy("https://x.com/u/status/9") }, { CatalogParsers.parseStatus("https://x.com/u/status/9") })
+        fallback("catalog.parseFile", wrongObject, { CatalogParsers.parseFileLegacy("a.md", md) },{ caller -> CatalogParsers.parseFile("a.md", md, caller = caller) })
+        fallback("catalog.parseJson", wrongObject, { CatalogParsers.parseJsonLegacy("a.json", jsonCatalog) },{ caller -> CatalogParsers.parseJson("a.json", jsonCatalog, caller = caller) })
+        fallback("catalog.parseMarkdown", wrongObject, { CatalogParsers.parseMarkdownLegacy("a.md", md) },{ caller -> CatalogParsers.parseMarkdown("a.md", md, caller = caller) })
+        fallback("catalog.parseCsv", wrongObject, { CatalogParsers.parseCsvLegacy("a.csv", csv) },{ caller -> CatalogParsers.parseCsv("a.csv", csv, caller = caller) })
+        fallback("catalog.parseCsvRows", JsonObject(emptyMap()), { CatalogParsers.parseCsvRowsLegacy(csv) },{ caller -> CatalogParsers.parseCsvRows(csv, caller = caller) })
+        fallback("catalog.parseCsvRows", JsonArray(listOf(JsonPrimitive("not-row"))), { CatalogParsers.parseCsvRowsLegacy(csv) },{ caller -> CatalogParsers.parseCsvRows(csv, caller = caller) })
+        fallback("catalog.parseCsvRows", JsonArray(listOf(JsonArray(listOf(JsonPrimitive(1))))), { CatalogParsers.parseCsvRowsLegacy(csv) },{ caller -> CatalogParsers.parseCsvRows(csv, caller = caller) })
+        fallback("catalog.suggestName", wrongObject, { CatalogParsers.suggestNameLegacy("a.json", emptyList(), "") },{ caller -> CatalogParsers.suggestName("a.json", emptyList(), "", caller = caller) })
+        fallback("catalog.groupName", wrongObject, { CatalogParsers.groupNameLegacy(emptyList()) },{ caller -> CatalogParsers.groupName(emptyList(), caller = caller) })
+        fallback("catalog.canonicalPostUrl", wrongObject, { CatalogParsers.canonicalPostUrlLegacy("u", "1", "") },{ caller -> CatalogParsers.canonicalPostUrl("u", "1", "", caller = caller) })
+        fallback("catalog.parseStatus", JsonPrimitive("not-array"), { CatalogParsers.parseStatusLegacy("https://x.com/u/status/9") },{ caller -> CatalogParsers.parseStatus("https://x.com/u/status/9", caller = caller) })
+        fallback("catalog.parseStatus", JsonArray(listOf(JsonPrimitive("u"))), { CatalogParsers.parseStatusLegacy("https://x.com/u/status/9") },{ caller -> CatalogParsers.parseStatus("https://x.com/u/status/9", caller = caller) })
+        fallback("catalog.parseStatus", JsonArray(listOf(JsonPrimitive(1), JsonPrimitive("9"))), { CatalogParsers.parseStatusLegacy("https://x.com/u/status/9") },{ caller -> CatalogParsers.parseStatus("https://x.com/u/status/9", caller = caller) })
 
         // CatalogSource
         val doc = SourceDocument(rawText = """{"meta":{"account":"Demo"}}""")
-        fallback("catalogSource.resolve", wrongObject, { CatalogSource.resolveLegacy(doc, false) }, { CatalogSource.resolve(doc, false) })
-        fallback("catalogSource.configure", wrongObject, { CatalogSource.configureLegacy("a") }, { CatalogSource.configure("a") })
-        fallback("catalogSource.label", wrongObject, { CatalogSource.labelLegacy("x", listOf("a")) }, { CatalogSource.label("x", listOf("a")) })
-        fallback("catalogSource.encodeAccounts", wrongObject, { CatalogSource.encodeAccountsLegacy(listOf("a", "b")) }, { CatalogSource.encodeAccounts(listOf("a", "b")) })
-        fallback("catalogSource.decodeAccounts", wrongObject, { CatalogSource.decodeAccountsLegacy("a,b") }, { CatalogSource.decodeAccounts("a,b") })
+        fallback("catalogSource.resolve", wrongObject, { CatalogSource.resolveLegacy(doc, false) },{ caller -> CatalogSource.resolve(doc, false, caller = caller) })
+        fallback("catalogSource.configure", wrongObject, { CatalogSource.configureLegacy("a") },{ caller -> CatalogSource.configure("a", caller = caller) })
+        fallback("catalogSource.label", wrongObject, { CatalogSource.labelLegacy("x", listOf("a")) },{ caller -> CatalogSource.label("x", listOf("a"), caller = caller) })
+        fallback("catalogSource.encodeAccounts", wrongObject, { CatalogSource.encodeAccountsLegacy(listOf("a", "b")) },{ caller -> CatalogSource.encodeAccounts(listOf("a", "b"), caller = caller) })
+        fallback("catalogSource.decodeAccounts", wrongObject, { CatalogSource.decodeAccountsLegacy("a,b") },{ caller -> CatalogSource.decodeAccounts("a,b", caller = caller) })
 
         // CatalogJoiner
         val joinPosts = listOf(PostRecord(account = "a", postId = "1", postUrl = "https://x.com/a/status/1", videos = listOf(VideoAsset(mp4Url = "https://cdn/a.mp4"))))
-        fallback("catalogJoiner.build", wrongObject, { CatalogJoiner.buildLegacy(joinPosts) }, { CatalogJoiner.build(joinPosts) })
-        fallback("catalogJoiner.indexOf", wrongObject, { CatalogJoiner.indexOfLegacy(joinPosts) }, { CatalogJoiner.indexOf(joinPosts) })
+        fallback("catalogJoiner.build", wrongObject, { CatalogJoiner.buildLegacy(joinPosts) },{ caller -> CatalogJoiner.build(joinPosts, caller = caller) })
+        fallback("catalogJoiner.indexOf", wrongObject, { CatalogJoiner.indexOfLegacy(joinPosts) },{ caller -> CatalogJoiner.indexOf(joinPosts, caller = caller) })
         val clips = CatalogJoiner.buildLegacy(joinPosts).clips
-        fallback("catalogJoiner.newestFirst", wrongObject, { CatalogJoiner.newestFirstLegacy(clips) }, { CatalogJoiner.newestFirst(clips) })
+        fallback("catalogJoiner.newestFirst", wrongObject, { CatalogJoiner.newestFirstLegacy(clips) },{ caller -> CatalogJoiner.newestFirst(clips, caller = caller) })
 
         // SourceVariants
         val variants = SourceVariants.normalizeLegacy(listOf(com.holyvideo.app.catalog.SourceVariant("https://cdn/a.mp4")), "", 0, 0, 0)
-        fallback("sourceVariants.cleanLabel", wrongObject, { SourceVariants.cleanLabelLegacy("1080p") }, { SourceVariants.cleanLabel("1080p") })
-        fallback("sourceVariants.normalize", wrongObject, { SourceVariants.normalizeLegacy(variants, "", 0, 0, 0) }, { SourceVariants.normalize(variants, "", 0, 0, 0) })
-        fallback("sourceVariants.encode", wrongObject, { SourceVariants.encodeLegacy(variants) }, { SourceVariants.encode(variants) })
-        fallback("sourceVariants.decode", wrongObject, { SourceVariants.decodeLegacy("""[{"url":"https://cdn/a.mp4"}]""") }, { SourceVariants.decode("""[{"url":"https://cdn/a.mp4"}]""") })
-        fallback("sourceVariants.select", wrongObject, { SourceVariants.selectLegacy(variants, com.holyvideo.app.catalog.QualityTier.HIGHEST) }, { SourceVariants.select(variants, com.holyvideo.app.catalog.QualityTier.HIGHEST) })
-        fallback("sourceVariants.choose", JsonArray(emptyList()), { SourceVariants.chooseLegacy(variants, com.holyvideo.app.catalog.QualityTier.HIGHEST) }, { SourceVariants.choose(variants, com.holyvideo.app.catalog.QualityTier.HIGHEST) })
+        fallback("sourceVariants.cleanLabel", wrongObject, { SourceVariants.cleanLabelLegacy("1080p") },{ caller -> SourceVariants.cleanLabel("1080p", caller = caller) })
+        fallback("sourceVariants.normalize", wrongObject, { SourceVariants.normalizeLegacy(variants, "", 0, 0, 0) },{ caller -> SourceVariants.normalize(variants, "", 0, 0, 0, caller = caller) })
+        fallback("sourceVariants.encode", wrongObject, { SourceVariants.encodeLegacy(variants) },{ caller -> SourceVariants.encode(variants, caller = caller) })
+        fallback("sourceVariants.decode", wrongObject, { SourceVariants.decodeLegacy("""[{"url":"https://cdn/a.mp4"}]""") },{ caller -> SourceVariants.decode("""[{"url":"https://cdn/a.mp4"}]""", caller = caller) })
+        fallback("sourceVariants.select", wrongObject, { SourceVariants.selectLegacy(variants, com.holyvideo.app.catalog.QualityTier.HIGHEST) },{ caller -> SourceVariants.select(variants, com.holyvideo.app.catalog.QualityTier.HIGHEST, caller = caller) })
+        fallback("sourceVariants.choose", JsonArray(emptyList()), { SourceVariants.chooseLegacy(variants, com.holyvideo.app.catalog.QualityTier.HIGHEST) },{ caller -> SourceVariants.choose(variants, com.holyvideo.app.catalog.QualityTier.HIGHEST, caller = caller) })
 
         // CatalogExport
         val exportCatalog = CatalogEntity(
@@ -248,27 +246,19 @@ class HostBusinessShapeFallbackTest {
         fallback(
             "catalogExport.postsOf",
             wrongObject,
-            { CatalogExport.postsOfLegacy(exportClips) },
-            { CatalogExport.postsOf(exportClips) },
-        )
+            { CatalogExport.postsOfLegacy(exportClips) },{ caller -> CatalogExport.postsOf(exportClips, caller = caller) })
         fallback(
             "catalogExport.document",
             wrongObject,
-            { CatalogExport.documentLegacy(exportCatalog, CatalogExport.postsOfLegacy(exportClips)) },
-            { CatalogExport.document(exportCatalog, CatalogExport.postsOf(exportClips)) },
-        )
+            { CatalogExport.documentLegacy(exportCatalog, CatalogExport.postsOfLegacy(exportClips)) },{ caller -> CatalogExport.document(exportCatalog, CatalogExport.postsOf(exportClips), caller = caller) })
         fallback(
             "catalogExport.entryName",
             wrongObject,
-            { CatalogExport.entryNameLegacy("目录", "demo.json", linkedSetOf("目录.json")) },
-            { CatalogExport.entryName("目录", "demo.json", linkedSetOf("目录.json")) },
-        )
+            { CatalogExport.entryNameLegacy("目录", "demo.json", linkedSetOf("目录.json")) },{ caller -> CatalogExport.entryName("目录", "demo.json", linkedSetOf("目录.json"), caller = caller) })
         fallback(
             "catalogExport.zip",
             wrongObject,
-            { CatalogExport.zipLegacy(listOf(ListedCatalog(exportCatalog, exportClips))).size },
-            { CatalogExport.zip(listOf(ListedCatalog(exportCatalog, exportClips))).size },
-        )
+            { CatalogExport.zipLegacy(listOf(ListedCatalog(exportCatalog, exportClips))).size },{ caller -> CatalogExport.zip(listOf(ListedCatalog(exportCatalog, exportClips)), caller = caller).size })
 
         // CmsImportPlan
         val seeds = listOf(CmsCardSeed("old", "https://a/api.php", "甲", ""))
@@ -276,47 +266,35 @@ class HostBusinessShapeFallbackTest {
         fallback(
             "cmsImport.plan",
             wrongObject,
-            { CmsImportPlan.planLegacy(seeds, sites, setOf("old")) },
-            { CmsImportPlan.plan(seeds, sites, setOf("old")) },
-        )
+            { CmsImportPlan.planLegacy(seeds, sites, setOf("old")) },{ caller -> CmsImportPlan.plan(seeds, sites, setOf("old"), caller = caller) })
         fallback(
             "cmsImport.missing",
             wrongObject,
-            { CmsImportPlan.missingLegacy(seeds, emptySet()) },
-            { CmsImportPlan.missing(seeds, emptySet()) },
-        )
+            { CmsImportPlan.missingLegacy(seeds, emptySet()) },{ caller -> CmsImportPlan.missing(seeds, emptySet(), caller = caller) })
         fallback(
             "cmsImport.newId",
             wrongObject,
-            { CmsImportPlan.newIdLegacy("A Site", "https://a", mutableSetOf()) },
-            { CmsImportPlan.newId("A Site", "https://a", mutableSetOf()) },
-        )
+            { CmsImportPlan.newIdLegacy("A Site", "https://a", mutableSetOf()) },{ caller -> CmsImportPlan.newId("A Site", "https://a", mutableSetOf(), caller = caller) })
         fallback(
             "cmsImport.shortHash",
             wrongObject,
-            { CmsImportPlan.shortHashLegacy("https://a") },
-            { CmsImportPlan.shortHash("https://a") },
-        )
+            { CmsImportPlan.shortHashLegacy("https://a") },{ caller -> CmsImportPlan.shortHash("https://a", caller = caller) })
 
         // CMS search merge / seasons / cache / HLS / preheat / player strategies
         val shapeItem = CmsItem(
             vodId = "1", name = "甲", pic = "", blurb = "", typeName = "",
             year = "", area = "", remarks = "",
         )
-        fallback("cmsSearch.stableId", wrongObject, { CmsSearchMerge.stableIdLegacy(shapeItem) }, { CmsSearchMerge.stableId(shapeItem) })
-        fallback("cmsSearch.gridKey", wrongObject, { CmsSearchMerge.gridKeyLegacy(shapeItem, 2) }, { CmsSearchMerge.gridKey(shapeItem, 2) })
+        fallback("cmsSearch.stableId", wrongObject, { CmsSearchMerge.stableIdLegacy(shapeItem) },{ caller -> CmsSearchMerge.stableId(shapeItem, caller = caller) })
+        fallback("cmsSearch.gridKey", wrongObject, { CmsSearchMerge.gridKeyLegacy(shapeItem, 2) },{ caller -> CmsSearchMerge.gridKey(shapeItem, 2, caller = caller) })
         fallback(
             "cmsSearch.append",
             wrongObject,
-            { CmsSearchMerge.appendLegacy(listOf(shapeItem), listOf(shapeItem)) },
-            { CmsSearchMerge.append(listOf(shapeItem), listOf(shapeItem)) },
-        )
+            { CmsSearchMerge.appendLegacy(listOf(shapeItem), listOf(shapeItem)) },{ caller -> CmsSearchMerge.append(listOf(shapeItem), listOf(shapeItem), caller = caller) })
         fallback(
             "cmsSearch.append",
             JsonArray(listOf(JsonPrimitive(99))),
-            { CmsSearchMerge.appendLegacy(listOf(shapeItem), listOf(shapeItem)) },
-            { CmsSearchMerge.append(listOf(shapeItem), listOf(shapeItem)) },
-        )
+            { CmsSearchMerge.appendLegacy(listOf(shapeItem), listOf(shapeItem)) },{ caller -> CmsSearchMerge.append(listOf(shapeItem), listOf(shapeItem), caller = caller) })
         val shapeDetail = CmsDetail(
             item = shapeItem.copy(seriesId = "s", season = 1),
             lines = emptyList(),
@@ -325,211 +303,178 @@ class HostBusinessShapeFallbackTest {
             season = 1,
             seasons = listOf(shapeItem.copy(vodId = "2", name = "乙", seriesId = "s", season = 2)),
         )
-        fallback("cmsSeasons.isVideoSeason", wrongObject, { CmsSeasons.isVideoSeasonLegacy(shapeItem) }, { CmsSeasons.isVideoSeason(shapeItem) })
-        fallback("cmsSeasons.sameSeries", wrongObject, { CmsSeasons.sameSeriesLegacy("s", shapeItem) }, { CmsSeasons.sameSeries("s", shapeItem) })
-        fallback("cmsSeasons.label", wrongObject, { CmsSeasons.labelLegacy(shapeItem) }, { CmsSeasons.label(shapeItem) })
-        fallback("cmsSeasons.query", wrongObject, { CmsSeasons.queryLegacy("示例 第2季") }, { CmsSeasons.query("示例 第2季") })
-        fallback("cmsSeasons.selectedIndex", wrongObject, { CmsSeasons.selectedIndexLegacy(listOf(shapeItem), "1") }, { CmsSeasons.selectedIndex(listOf(shapeItem), "1") })
-        fallback("cmsSeasons.options", wrongObject, { CmsSeasons.optionsLegacy(shapeDetail) }, { CmsSeasons.options(shapeDetail) })
+        fallback("cmsSeasons.isVideoSeason", wrongObject, { CmsSeasons.isVideoSeasonLegacy(shapeItem) },{ caller -> CmsSeasons.isVideoSeason(shapeItem, caller = caller) })
+        fallback("cmsSeasons.sameSeries", wrongObject, { CmsSeasons.sameSeriesLegacy("s", shapeItem) },{ caller -> CmsSeasons.sameSeries("s", shapeItem, caller = caller) })
+        fallback("cmsSeasons.label", wrongObject, { CmsSeasons.labelLegacy(shapeItem) },{ caller -> CmsSeasons.label(shapeItem, caller = caller) })
+        fallback("cmsSeasons.query", wrongObject, { CmsSeasons.queryLegacy("示例 第2季") },{ caller -> CmsSeasons.query("示例 第2季", caller = caller) })
+        fallback("cmsSeasons.selectedIndex", wrongObject, { CmsSeasons.selectedIndexLegacy(listOf(shapeItem), "1") },{ caller -> CmsSeasons.selectedIndex(listOf(shapeItem), "1", caller = caller) })
+        fallback("cmsSeasons.options", wrongObject, { CmsSeasons.optionsLegacy(shapeDetail) },{ caller -> CmsSeasons.options(shapeDetail, caller = caller) })
         fallback(
             "cmsPlayCacheKey.stripClear",
             wrongObject,
-            { CmsPlayCacheKey.stripClearLegacy("https://cdn/a${CmsPlayCacheKey.CLEAR_SUFFIX}") },
-            { CmsPlayCacheKey.stripClear("https://cdn/a${CmsPlayCacheKey.CLEAR_SUFFIX}") },
-        )
+            { CmsPlayCacheKey.stripClearLegacy("https://cdn/a${CmsPlayCacheKey.CLEAR_SUFFIX}") },{ caller -> CmsPlayCacheKey.stripClear("https://cdn/a${CmsPlayCacheKey.CLEAR_SUFFIX}", caller = caller) })
         fallback(
             "cmsPlayCacheKey.stripVolatileQuery",
             wrongObject,
-            { CmsPlayCacheKey.stripVolatileQueryLegacy("https://cdn/a?sign=x&keep=1") },
-            { CmsPlayCacheKey.stripVolatileQuery("https://cdn/a?sign=x&keep=1") },
-        )
+            { CmsPlayCacheKey.stripVolatileQueryLegacy("https://cdn/a?sign=x&keep=1") },{ caller -> CmsPlayCacheKey.stripVolatileQuery("https://cdn/a?sign=x&keep=1", caller = caller) })
         fallback(
             "cmsPlayCacheKey.shouldPersist",
             wrongObject,
-            { CmsPlayCacheKey.shouldPersistToDiskLegacy("https://cdn/a.mp4", "video/mp4", byteArrayOf(1, 2)) },
-            { CmsPlayCacheKey.shouldPersistToDisk("https://cdn/a.mp4", "video/mp4", byteArrayOf(1, 2)) },
-        )
+            { CmsPlayCacheKey.shouldPersistToDiskLegacy("https://cdn/a.mp4", "video/mp4", byteArrayOf(1, 2)) },{ caller -> CmsPlayCacheKey.shouldPersistToDisk("https://cdn/a.mp4", "video/mp4", byteArrayOf(1, 2), caller = caller) })
         val shapeUrl = "https://cdn.example/shape-key.mp4?sign=x"
         CmsPlayCacheKey.forgetSource("shapecat")
         val normBefore = HostBusinessNative.shapeFallbackCount()
-        HostBusinessNative.testCallOverride = { calledOp, _ ->
-            if (calledOp == "cmsPlayCacheKey.normalizeUrl") HostBusinessResult.Success(wrongObject) else null
-        }
+        val normCaller = testCaller("cmsPlayCacheKey.normalizeUrl", wrongObject)
         try {
-            CmsPlayCacheKey.rememberEpisode(shapeUrl, "shapecat", "vod", 0, 1)
+            CmsPlayCacheKey.rememberEpisode(shapeUrl, "shapecat", "vod", 0, 1, normCaller)
             val id = "ep:shapecat\u0000vod\u00000\u00001"
             assertEquals(id, CmsPlayCacheKey.stableLegacy(shapeUrl))
-            assertEquals(id, CmsPlayCacheKey.stable(shapeUrl))
+            assertEquals(id, CmsPlayCacheKey.stable(shapeUrl, normCaller))
             assertTrue(HostBusinessNative.shapeFallbackCount() > normBefore)
         } finally {
-            HostBusinessNative.testCallOverride = null
             CmsPlayCacheKey.forgetSource("shapecat")
         }
         val headUrl = "https://cdn.example/shape-head.mp4"
         CmsMediaHeadCache.clear()
         CmsMediaHeadCache.put(headUrl, CmsMediaHeadCache.Entry(ByteArray(64) { it.toByte() }, totalLength = 1000L))
         val headBefore = HostBusinessNative.shapeFallbackCount()
-        HostBusinessNative.testCallOverride = { calledOp, _ ->
-            if (calledOp == "cmsMediaHead.takePlan") HostBusinessResult.Success(wrongObject) else null
-        }
         try {
+            val headCaller = testCaller("cmsMediaHead.takePlan", wrongObject)
             val legacyEntry = CmsMediaHeadCache.takePrefixLegacy(headUrl, 0L, 16L)
-            val actualEntry = CmsMediaHeadCache.takePrefix(headUrl, 0L, 16L)
+            val actualEntry = CmsMediaHeadCache.takePrefix(headUrl, 0L, 16L, headCaller)
             assertEquals(legacyEntry?.totalLength, actualEntry?.totalLength)
             assertEquals(legacyEntry?.bytes?.toList(), actualEntry?.bytes?.toList())
             assertTrue(HostBusinessNative.shapeFallbackCount() > headBefore)
         } finally {
-            HostBusinessNative.testCallOverride = null
             CmsMediaHeadCache.clear()
         }
         val hlsText = "#EXTM3U\n#EXTINF:1,\nseg.ts\n"
         fallback(
             "cmsHls.extractTargets",
             wrongObject,
-            { CmsHlsPreheat.extractTargetsLegacy(hlsText, "https://cdn.example/a.m3u8", 2) },
-            { CmsHlsPreheat.extractTargets(hlsText, "https://cdn.example/a.m3u8", 2) },
-        )
+            { CmsHlsPreheat.extractTargetsLegacy(hlsText, "https://cdn.example/a.m3u8", 2) },{ caller -> CmsHlsPreheat.extractTargets(hlsText, "https://cdn.example/a.m3u8", 2, caller = caller) })
         fallback(
             "cmsHls.guessType",
             wrongObject,
-            { CmsHlsPreheat.guessTypeLegacy("https://cdn.example/a.ts", byteArrayOf(1)) },
-            { CmsHlsPreheat.guessType("https://cdn.example/a.ts", byteArrayOf(1)) },
-        )
+            { CmsHlsPreheat.guessTypeLegacy("https://cdn.example/a.ts", byteArrayOf(1)) },{ caller -> CmsHlsPreheat.guessType("https://cdn.example/a.ts", byteArrayOf(1), caller = caller) })
         val shapePlay = PluginPlayResult(url = "https://cdn.example/warm.mp4", headers = mapOf("X" to "1"))
         val preheatBefore = HostBusinessNative.shapeFallbackCount()
-        HostBusinessNative.testCallOverride = { calledOp, _ ->
-            if (calledOp == "cmsPlayPreheat.planWarm") HostBusinessResult.Success(wrongObject) else null
-        }
         try {
-            assertEquals(null, CmsPlayPreheat.warmPlan(shapePlay, "https://api.example", true))
+            val warmCaller = testCaller("cmsPlayPreheat.planWarm", wrongObject)
+            assertEquals(null, CmsPlayPreheat.warmPlan(shapePlay, "https://api.example", true, warmCaller))
             assertTrue(HostBusinessNative.shapeFallbackCount() > preheatBefore)
         } finally {
-            HostBusinessNative.testCallOverride = null
+            // no state to reset
         }
         val parseKeyUrl = "https://cdn.example/shape-parse.mp4?sign=a"
         CmsPlayPreheat.forgetSource("shapeparse")
         CmsPlayCacheKey.forgetSource("shapeparse")
         val parseBefore = HostBusinessNative.shapeFallbackCount()
-        HostBusinessNative.testCallOverride = { calledOp, _ ->
-            if (calledOp == "cmsPlayPreheat.parseCacheKey") HostBusinessResult.Success(wrongObject) else null
-        }
         try {
-            CmsPlayPreheat.put("shapeparse\u0000vod\u00001\u00002\u0000token", PluginPlayResult(url = parseKeyUrl))
+            val parseCaller = testCaller("cmsPlayPreheat.parseCacheKey", wrongObject)
+            CmsPlayPreheat.put(
+                "shapeparse\u0000vod\u00001\u00002\u0000token",
+                PluginPlayResult(url = parseKeyUrl),
+                parseCaller,
+            )
             assertEquals("ep:shapeparse\u0000vod\u00001\u00002", CmsPlayCacheKey.stableLegacy(parseKeyUrl))
             assertTrue(HostBusinessNative.shapeFallbackCount() > parseBefore)
         } finally {
-            HostBusinessNative.testCallOverride = null
             CmsPlayPreheat.forgetSource("shapeparse")
             CmsPlayCacheKey.forgetSource("shapeparse")
         }
         fallback(
             "cmsDiskRange.entryId",
             wrongObject,
-            { CmsDiskRangeCache.entryIdLegacy("key", 1L) },
-            { CmsDiskRangeCache.entryId("key", 1L) },
-        )
+            { CmsDiskRangeCache.entryIdLegacy("key", 1L) },{ caller -> CmsDiskRangeCache.entryId("key", 1L, caller = caller) })
         fallback(
             "neighbor.startupBytes",
             wrongObject,
-            { NeighborStartup.bytesLegacy(1_000_000, true) },
-            { NeighborStartup.bytes(1_000_000, true) },
-        )
+            { NeighborStartup.bytesLegacy(1_000_000, true) },{ caller -> NeighborStartup.bytes(1_000_000, true, caller = caller) })
         fallback(
             "neighbor.hole",
             JsonPrimitive("bad"),
-            { NeighborStartup.holeLegacy(10L, 100L) },
-            { NeighborStartup.hole(10L, 100L) },
-        )
+            { NeighborStartup.holeLegacy(10L, 100L) },{ caller -> NeighborStartup.hole(10L, 100L, caller = caller) })
         val neighborTargets = listOf(NeighborTarget("https://b", 1, false), NeighborTarget("https://a", 1, true))
         fallback(
             "neighbor.httpOnly",
             wrongObject,
-            { HttpNeighborPrefetch({}, {}).httpOnlyLegacy(neighborTargets) },
-            { HttpNeighborPrefetch({}, {}).httpOnly(neighborTargets) },
-        )
+            { HttpNeighborPrefetch({}, {}).httpOnlyLegacy(neighborTargets) },{ caller -> HttpNeighborPrefetch({}, {}).httpOnly(neighborTargets, caller = caller) })
         val planBefore = HostBusinessNative.shapeFallbackCount()
-        HostBusinessNative.testCallOverride = { calledOp, _ ->
-            if (calledOp == "neighbor.preloadPlan") HostBusinessResult.Success(wrongObject) else null
-        }
         try {
-            assertEquals(null, NeighborPreloader.nativePreloadPlan(neighborTargets, emptyMap()))
+            val planCaller = testCaller("neighbor.preloadPlan", wrongObject)
+            assertEquals(null, NeighborPreloader.nativePreloadPlan(neighborTargets, emptyMap(), planCaller))
             assertTrue(HostBusinessNative.shapeFallbackCount() > planBefore)
         } finally {
-            HostBusinessNative.testCallOverride = null
+            // no state to reset
         }
 
         // X
         val xUserRoot = json.parseToJsonElement(validXUser).jsonObject
         val xLinkedRoot = json.parseToJsonElement(validXLinked).jsonObject
         val xPageRoot = json.parseToJsonElement(validXTimeline)
-        fallback("xTimeline.user", JsonArray(emptyList()), { XTimeline.userLegacy(xUserRoot) }, { XTimeline.user(xUserRoot) })
-        fallback("xTimeline.page", JsonObject(emptyMap()), { XTimeline.pageLegacy(xPageRoot) }, { XTimeline.page(xPageRoot) })
-        fallback("xTimeline.linkedTweet", wrongObject, { XTimeline.linkedTweetLegacy(xLinkedRoot) }, { XTimeline.linkedTweet(xLinkedRoot) })
-        fallback("xHandles.normalize", wrongObject, { XHandles.normalizeLegacy("@demo") }, { XHandles.normalize("@demo") })
-        fallback("xHandles.userId", JsonArray(emptyList()), { XHandles.userIdLegacy("123") }, { XHandles.userId("123") })
-        fallback("xCookie.parse", wrongObject, { XCookiePaste.parseLegacy("auth_token=t; ct0=c", Instant.EPOCH) }, { XCookiePaste.parse("auth_token=t; ct0=c", Instant.EPOCH) })
+        fallback("xTimeline.user", JsonArray(emptyList()), { XTimeline.userLegacy(xUserRoot) },{ caller -> XTimeline.user(xUserRoot, caller = caller) })
+        fallback("xTimeline.page", JsonObject(emptyMap()), { XTimeline.pageLegacy(xPageRoot) },{ caller -> XTimeline.page(xPageRoot, caller = caller) })
+        fallback("xTimeline.linkedTweet", wrongObject, { XTimeline.linkedTweetLegacy(xLinkedRoot) },{ caller -> XTimeline.linkedTweet(xLinkedRoot, caller = caller) })
+        fallback("xHandles.normalize", wrongObject, { XHandles.normalizeLegacy("@demo") },{ caller -> XHandles.normalize("@demo", caller = caller) })
+        fallback("xHandles.userId", JsonArray(emptyList()), { XHandles.userIdLegacy("123") },{ caller -> XHandles.userId("123", caller = caller) })
+        fallback("xCookie.parse", wrongObject, { XCookiePaste.parseLegacy("auth_token=t; ct0=c", Instant.EPOCH) },{ caller -> XCookiePaste.parse("auth_token=t; ct0=c", Instant.EPOCH, caller = caller) })
         fallback(
             "xCookie.choose",
             wrongObject,
-            { XCookiePaste.chooseLegacy("", "t", "c", XSession("s", "c"), true, Instant.EPOCH) },
-            { XCookiePaste.choose("", "t", "c", XSession("s", "c"), true, Instant.EPOCH) },
-        )
-        fallback("xSafety.disallowed", JsonPrimitive("false"), { XSafety.disallowedLegacy("loli dance") }, { XSafety.disallowed("loli dance") })
-        fallback("xSafety.disallowed", JsonArray(emptyList()), { XSafety.disallowedLegacy("loli dance") }, { XSafety.disallowed("loli dance") })
+            { XCookiePaste.chooseLegacy("", "t", "c", XSession("s", "c"), true, Instant.EPOCH) },{ caller -> XCookiePaste.choose("", "t", "c", XSession("s", "c"), true, Instant.EPOCH, caller = caller) })
+        fallback("xSafety.disallowed", JsonPrimitive("false"), { XSafety.disallowedLegacy("loli dance") },{ caller -> XSafety.disallowed("loli dance", caller = caller) })
+        fallback("xSafety.disallowed", JsonArray(emptyList()), { XSafety.disallowedLegacy("loli dance") },{ caller -> XSafety.disallowed("loli dance", caller = caller) })
         fallback(
             "xCatalogWriter.build",
             wrongObject,
-            { XCatalogWriter.buildLegacy(emptyList(), "Demo", "1", Instant.EPOCH, false, false, false, 400) },
-            { XCatalogWriter.build(emptyList(), "Demo", "1", Instant.EPOCH, false, false, false, 400) },
-        )
+            { XCatalogWriter.buildLegacy(emptyList(), "Demo", "1", Instant.EPOCH, false, false, false, 400) },{ caller -> XCatalogWriter.build(emptyList(), "Demo", "1", Instant.EPOCH, false, false, false, 400, caller = caller) })
 
         // MacCmsJson
-        fallback("macCms.categories", JsonObject(emptyMap()), { MacCmsJson.categoriesLegacy("""{"class":[{"type_id":1,"type_name":"电影"}]}""") }, { MacCmsJson.categories("""{"class":[{"type_id":1,"type_name":"电影"}]}""") })
-        fallback("macCms.categories", JsonPrimitive("not-array"), { MacCmsJson.categoriesLegacy("""{"class":[{"type_id":1,"type_name":"电影"}]}""") }, { MacCmsJson.categories("""{"class":[{"type_id":1,"type_name":"电影"}]}""") })
-        fallback("macCms.page", wrongObject, { MacCmsJson.pageLegacy(validCmsPage, "https://api.example.com") }, { MacCmsJson.page(validCmsPage, "https://api.example.com") })
-        fallback("macCms.detail", wrongObject, { MacCmsJson.detailLegacy(validCmsDetail, "https://api.example.com", "1") }, { MacCmsJson.detail(validCmsDetail, "https://api.example.com", "1") })
+        fallback("macCms.categories", JsonObject(emptyMap()), { MacCmsJson.categoriesLegacy("""{"class":[{"type_id":1,"type_name":"电影"}]}""") },{ caller -> MacCmsJson.categories("""{"class":[{"type_id":1,"type_name":"电影"}]}""", caller = caller) })
+        fallback("macCms.categories", JsonPrimitive("not-array"), { MacCmsJson.categoriesLegacy("""{"class":[{"type_id":1,"type_name":"电影"}]}""") },{ caller -> MacCmsJson.categories("""{"class":[{"type_id":1,"type_name":"电影"}]}""", caller = caller) })
+        fallback("macCms.page", wrongObject, { MacCmsJson.pageLegacy(validCmsPage, "https://api.example.com") },{ caller -> MacCmsJson.page(validCmsPage, "https://api.example.com", caller = caller) })
+        fallback("macCms.detail", wrongObject, { MacCmsJson.detailLegacy(validCmsDetail, "https://api.example.com", "1") },{ caller -> MacCmsJson.detail(validCmsDetail, "https://api.example.com", "1", caller = caller) })
 
         // CmsDirectoryCache
         val tags = CmsTagDirectory()
         val authors = CmsAuthorDirectory()
-        fallback("cmsDirectoryCache.writeTags", wrongObject, { CmsDirectoryCache.writeTagsLegacy(tags) }, { CmsDirectoryCache.writeTags(tags) })
-        fallback("cmsDirectoryCache.readTags", JsonPrimitive(42), { CmsDirectoryCache.readTagsLegacy("""{"groups":[]}""") }, { CmsDirectoryCache.readTags("""{"groups":[]}""") })
-        fallback("cmsDirectoryCache.writeAuthors", wrongObject, { CmsDirectoryCache.writeAuthorsLegacy(authors) }, { CmsDirectoryCache.writeAuthors(authors) })
-        fallback("cmsDirectoryCache.readAuthors", JsonPrimitive(42), { CmsDirectoryCache.readAuthorsLegacy("""{"people":[]}""") }, { CmsDirectoryCache.readAuthors("""{"people":[]}""") })
+        fallback("cmsDirectoryCache.writeTags", wrongObject, { CmsDirectoryCache.writeTagsLegacy(tags) },{ caller -> CmsDirectoryCache.writeTags(tags, caller = caller) })
+        fallback("cmsDirectoryCache.readTags", JsonPrimitive(42), { CmsDirectoryCache.readTagsLegacy("""{"groups":[]}""") },{ caller -> CmsDirectoryCache.readTags("""{"groups":[]}""", caller = caller) })
+        fallback("cmsDirectoryCache.writeAuthors", wrongObject, { CmsDirectoryCache.writeAuthorsLegacy(authors) },{ caller -> CmsDirectoryCache.writeAuthors(authors, caller = caller) })
+        fallback("cmsDirectoryCache.readAuthors", JsonPrimitive(42), { CmsDirectoryCache.readAuthorsLegacy("""{"people":[]}""") },{ caller -> CmsDirectoryCache.readAuthors("""{"people":[]}""", caller = caller) })
 
         // PluginPages
         val detail = PluginPages.detailLegacy(validDetail, "1")
-        fallback("pluginPages.page", wrongObject, { PluginPages.pageLegacy(validPage, 1) }, { PluginPages.page(validPage, 1) })
-        fallback("pluginPages.works", wrongObject, { PluginPages.worksLegacy(validPage, 1) }, { PluginPages.works(validPage, 1) })
-        fallback("pluginPages.detail", wrongObject, { PluginPages.detailLegacy(validDetail, "1") }, { PluginPages.detail(validDetail, "1") })
-        fallback("pluginPages.comments", wrongObject, { PluginPages.commentsLegacy(validComment) }, { PluginPages.comments(validComment) })
-        fallback("pluginPages.segments", wrongObject, { PluginPages.segmentsLegacy("""{"videos":["https://cdn/a.mp4"]}""") }, { PluginPages.segments("""{"videos":["https://cdn/a.mp4"]}""") })
-        fallback("pluginPages.attachPlayback", wrongObject, { PluginPages.attachPlaybackLegacy(detail, "", "", "https://cdn.example") }, { PluginPages.attachPlayback(detail, "", "", "https://cdn.example") })
-        fallback("pluginPages.body", wrongObject, { PluginPages.bodyLegacy("<p>hi</p>") }, { PluginPages.body("<p>hi</p>") })
-        fallback("pluginPages.prose", wrongObject, { PluginPages.proseLegacy("a", "b") }, { PluginPages.prose("a", "b") })
-        fallback("pluginPages.playbackUrl", wrongObject, { PluginPages.playbackUrlLegacy(validPlay) }, { PluginPages.playbackUrl(validPlay) })
-        fallback("pluginPages.runtimeCategories", wrongObject, { PluginPages.runtimeCategoriesLegacy("""{"items":[{"id":"1","name":"甲"}]}""") }, { PluginPages.runtimeCategories("""{"items":[{"id":"1","name":"甲"}]}""") })
-        fallback("pluginPages.tags", wrongObject, { PluginPages.tagsLegacy("""{"tags":["a"]}""") }, { PluginPages.tags("""{"tags":["a"]}""") })
-        fallback("pluginPages.searchHot", wrongObject, { PluginPages.searchHotLegacy("""{"items":[{"title":"热"}]}""") }, { PluginPages.searchHot("""{"items":[{"title":"热"}]}""") })
-        fallback("pluginPages.authorDirectory", wrongObject, { PluginPages.authorDirectoryLegacy(validAuthor) }, { PluginPages.authorDirectory(validAuthor) })
-        fallback("pluginPages.tagDirectory", wrongObject, { PluginPages.tagDirectoryLegacy(validTags) }, { PluginPages.tagDirectory(validTags) })
-        fallback("pluginPages.related", wrongObject, { PluginPages.relatedLegacy(validPage) }, { PluginPages.related(validPage) })
-        fallback("pluginPages.mirrors", wrongObject, { PluginPages.mirrorsLegacy("""{"items":[{"name":"M","url":"https://m"}]}""") }, { PluginPages.mirrors("""{"items":[{"name":"M","url":"https://m"}]}""") })
-        fallback("pluginPages.withCoversPage", wrongObject, { PluginPages.withCoversPageLegacy(PluginPages.pageLegacy(validPage, 1), "https://cdn.example") }, { PluginPages.withCovers(PluginPages.pageLegacy(validPage, 1), "https://cdn.example") })
-        fallback("pluginPages.withCoversDetail", wrongObject, { PluginPages.withCoversDetailLegacy(detail, "https://cdn.example") }, { PluginPages.withCovers(detail, "https://cdn.example") })
-        fallback("pluginPages.withCoversItems", wrongObject, { PluginPages.withCoversItemsLegacy(listOf(detail.item), "https://cdn.example") }, { PluginPages.withCovers(listOf(detail.item), "https://cdn.example") })
+        fallback("pluginPages.page", wrongObject, { PluginPages.pageLegacy(validPage, 1) },{ caller -> PluginPages.page(validPage, 1, caller = caller) })
+        fallback("pluginPages.works", wrongObject, { PluginPages.worksLegacy(validPage, 1) },{ caller -> PluginPages.works(validPage, 1, caller = caller) })
+        fallback("pluginPages.detail", wrongObject, { PluginPages.detailLegacy(validDetail, "1") },{ caller -> PluginPages.detail(validDetail, "1", caller = caller) })
+        fallback("pluginPages.comments", wrongObject, { PluginPages.commentsLegacy(validComment) },{ caller -> PluginPages.comments(validComment, caller = caller) })
+        fallback("pluginPages.segments", wrongObject, { PluginPages.segmentsLegacy("""{"videos":["https://cdn/a.mp4"]}""") },{ caller -> PluginPages.segments("""{"videos":["https://cdn/a.mp4"]}""", caller = caller) })
+        fallback("pluginPages.attachPlayback", wrongObject, { PluginPages.attachPlaybackLegacy(detail, "", "", "https://cdn.example") },{ caller -> PluginPages.attachPlayback(detail, "", "", "https://cdn.example", caller = caller) })
+        fallback("pluginPages.body", wrongObject, { PluginPages.bodyLegacy("<p>hi</p>") },{ caller -> PluginPages.body("<p>hi</p>", caller = caller) })
+        fallback("pluginPages.prose", wrongObject, { PluginPages.proseLegacy("a", "b") },{ caller -> PluginPages.prose("a", "b", caller = caller) })
+        fallback("pluginPages.playbackUrl", wrongObject, { PluginPages.playbackUrlLegacy(validPlay) },{ caller -> PluginPages.playbackUrl(validPlay, caller = caller) })
+        fallback("pluginPages.runtimeCategories", wrongObject, { PluginPages.runtimeCategoriesLegacy("""{"items":[{"id":"1","name":"甲"}]}""") },{ caller -> PluginPages.runtimeCategories("""{"items":[{"id":"1","name":"甲"}]}""", caller = caller) })
+        fallback("pluginPages.tags", wrongObject, { PluginPages.tagsLegacy("""{"tags":["a"]}""") },{ caller -> PluginPages.tags("""{"tags":["a"]}""", caller = caller) })
+        fallback("pluginPages.searchHot", wrongObject, { PluginPages.searchHotLegacy("""{"items":[{"title":"热"}]}""") },{ caller -> PluginPages.searchHot("""{"items":[{"title":"热"}]}""", caller = caller) })
+        fallback("pluginPages.authorDirectory", wrongObject, { PluginPages.authorDirectoryLegacy(validAuthor) },{ caller -> PluginPages.authorDirectory(validAuthor, caller = caller) })
+        fallback("pluginPages.tagDirectory", wrongObject, { PluginPages.tagDirectoryLegacy(validTags) },{ caller -> PluginPages.tagDirectory(validTags, caller = caller) })
+        fallback("pluginPages.related", wrongObject, { PluginPages.relatedLegacy(validPage) },{ caller -> PluginPages.related(validPage, caller = caller) })
+        fallback("pluginPages.mirrors", wrongObject, { PluginPages.mirrorsLegacy("""{"items":[{"name":"M","url":"https://m"}]}""") },{ caller -> PluginPages.mirrors("""{"items":[{"name":"M","url":"https://m"}]}""", caller = caller) })
+        fallback("pluginPages.withCoversPage", wrongObject, { PluginPages.withCoversPageLegacy(PluginPages.pageLegacy(validPage, 1), "https://cdn.example") },{ caller -> PluginPages.withCovers(PluginPages.pageLegacy(validPage, 1), "https://cdn.example", caller = caller) })
+        fallback("pluginPages.withCoversDetail", wrongObject, { PluginPages.withCoversDetailLegacy(detail, "https://cdn.example") },{ caller -> PluginPages.withCovers(detail, "https://cdn.example", caller = caller) })
+        fallback("pluginPages.withCoversItems", wrongObject, { PluginPages.withCoversItemsLegacy(listOf(detail.item), "https://cdn.example") },{ caller -> PluginPages.withCovers(listOf(detail.item), "https://cdn.example", caller = caller) })
 
         // PluginPlayInfo / inline playlists
-        fallback("pluginPlay.parse", wrongObject, { PluginPlayInfo.parseLegacy(validPlay, "demo") }, { PluginPlayInfo.parse(validPlay, "demo") })
+        fallback("pluginPlay.parse", wrongObject, { PluginPlayInfo.parseLegacy(validPlay, "demo") },{ caller -> PluginPlayInfo.parse(validPlay, "demo", caller = caller) })
         fallback(
             "pluginPlay.parse",
             buildJsonObject {
                 put("result", wrongObject)
                 put("entries", JsonArray(emptyList()))
             },
-            { PluginPlayInfo.parseLegacy(validPlay, "demo") },
-            { PluginPlayInfo.parse(validPlay, "demo") },
-        )
+            { PluginPlayInfo.parseLegacy(validPlay, "demo") },{ caller -> PluginPlayInfo.parse(validPlay, "demo", caller = caller) })
         assertInlineRegistrationFallback()
     }
 
@@ -741,7 +686,6 @@ class HostBusinessShapeFallbackTest {
             )
         } finally {
             PluginInlinePlaylists.clear()
-            HostBusinessNative.testCallOverride = null
         }
         assertEquals("valid native results must not trigger shape fallback", before, HostBusinessNative.shapeFallbackCount())
     }
@@ -756,44 +700,46 @@ class HostBusinessShapeFallbackTest {
             protectedContent = false, username = "demo",
         )
         val videos = listOf(video)
-        fallback("telegram.document", wrongObject, { TelegramCatalog.documentLegacy("演示", "demo", -1005L, videos) }, { TelegramCatalog.document("演示", "demo", -1005L, videos) })
-        fallback("telegram.coverMediaKey", wrongString, { TelegramCatalog.coverMediaKeyLegacy(videos) }, { TelegramCatalog.coverMediaKey(videos) })
-        fallback("telegram.refreshTarget", wrongObject, { TelegramCatalog.refreshTargetLegacy("@demo", -1005L) }, { TelegramCatalog.refreshTarget("@demo", -1005L) })
-        fallback("telegram.summarize", wrongObject, { TelegramCatalog.summarizeLegacy("演示", 1, 0, true) }, { TelegramCatalog.summarize("演示", 1, 0, true) })
+        fallback("telegram.document", wrongObject, { TelegramCatalog.documentLegacy("演示", "demo", -1005L, videos) },{ caller -> TelegramCatalog.document("演示", "demo", -1005L, videos, caller = caller) })
+        fallback("telegram.coverMediaKey", wrongString, { TelegramCatalog.coverMediaKeyLegacy(videos) },{ caller -> TelegramCatalog.coverMediaKey(videos, caller = caller) })
+        fallback("telegram.refreshTarget", wrongObject, { TelegramCatalog.refreshTargetLegacy("@demo", -1005L) },{ caller -> TelegramCatalog.refreshTarget("@demo", -1005L, caller = caller) })
+        fallback("telegram.summarize", wrongObject, { TelegramCatalog.summarizeLegacy("演示", 1, 0, true) },{ caller -> TelegramCatalog.summarize("演示", 1, 0, true, caller = caller) })
 
         val keys = listOf(TelegramRef.mediaKey(-1005L, 1L), TelegramRef.mediaKey(-1005L, 2L))
-        fallback("telegramThumb.ordered", wrongObject, { TelegramThumbPlan.orderedLegacy(keys, emptyList()) }, { TelegramThumbPlan.ordered(keys, emptyList()) })
-        fallback("telegramThumb.stillSlots", JsonPrimitive("10"), { TelegramThumbPlan.stillSlotsLegacy(true, false) }, { TelegramThumbPlan.stillSlots(true, false) })
+        fallback("telegramThumb.ordered", wrongObject, { TelegramThumbPlan.orderedLegacy(keys, emptyList()) },{ caller -> TelegramThumbPlan.ordered(keys, emptyList(), caller = caller) })
+        fallback("telegramThumb.stillSlots", JsonPrimitive("10"), { TelegramThumbPlan.stillSlotsLegacy(true, false) },{ caller -> TelegramThumbPlan.stillSlots(true, false, caller = caller) })
         val legacyBatches = TelegramThumbPlan.batchesLegacy(keys, TelegramRef::parseMediaKey)
         val beforeBatches = HostBusinessNative.shapeFallbackCount()
-        HostBusinessNative.testCallOverride = { op, _ -> if (op == "telegramThumb.batches") HostBusinessResult.Success(wrongObject) else null }
         try {
-            val actual = TelegramThumbPlan.batches(keys, TelegramRef::parseMediaKey)
+            val batchCaller = testCaller("telegramThumb.batches", wrongObject)
+            val actual = TelegramThumbPlan.batches(keys, TelegramRef::parseMediaKey, caller = batchCaller)
             assertEquals(legacyBatches.size, actual.size)
             assertEquals(legacyBatches[0].keys, actual[0].keys)
             assertEquals(legacyBatches[0].messageIds.toList(), actual[0].messageIds.toList())
             assertTrue(HostBusinessNative.shapeFallbackCount() > beforeBatches)
-        } finally { HostBusinessNative.testCallOverride = null }
+        } finally {
+            // no state to reset
+        }
         val cached = listOf(TelegramThumbPlan.Cached("old", 50, 1L), TelegramThumbPlan.Cached("new", 40, 2L))
-        fallback("telegramThumb.victims", wrongObject, { TelegramThumbPlan.victimsLegacy(cached, 50, emptySet()) }, { TelegramThumbPlan.victims(cached, 50, emptySet()) })
+        fallback("telegramThumb.victims", wrongObject, { TelegramThumbPlan.victimsLegacy(cached, 50, emptySet()) },{ caller -> TelegramThumbPlan.victims(cached, 50, emptySet(), caller = caller) })
         val schedule = TelegramThumbPlan.Schedule(1, 5, 100, true)
-        fallback("telegramThumb.simulate", wrongObject, { TelegramThumbPlan.simulateLegacy(18, 6, schedule, 5, 10) }, { TelegramThumbPlan.simulate(18, 6, schedule, 5, 10) })
+        fallback("telegramThumb.simulate", wrongObject, { TelegramThumbPlan.simulateLegacy(18, 6, schedule, 5, 10) },{ caller -> TelegramThumbPlan.simulate(18, 6, schedule, 5, 10, caller = caller) })
 
         val node = PikPakNode(
             id = "file-1", name = "clip.mkv", folder = false, hash = "ABCDEF",
             thumbnail = "https://cdn.example/thumb", durationSec = 12, width = 1920, height = 1080,
             variants = listOf(PikPakVariantDraft(null, "原文件", 1920, 1080, original = true)),
         )
-        fallback("pikpak.document", wrongObject, { PikPakCatalog.documentLegacy("片子", "u", "f", "p", listOf(node)) }, { PikPakCatalog.document("片子", "u", "f", "p", listOf(node)) })
+        fallback("pikpak.document", wrongObject, { PikPakCatalog.documentLegacy("片子", "u", "f", "p", listOf(node)) },{ caller -> PikPakCatalog.document("片子", "u", "f", "p", listOf(node), caller = caller) })
         val drafts = listOf(PikPakVariantDraft(null, "原文件", 1920, 1080, original = true), PikPakVariantDraft("m720", "720P", 1280, 720, bitRate = 1_000_000))
         val options = PikPakQualities.fromDraftsLegacy(drafts)
-        fallback("pikpakQualities.fromDrafts", wrongObject, { PikPakQualities.fromDraftsLegacy(drafts) }, { PikPakQualities.fromDrafts(drafts) })
-        fallback("pikpakQualities.select", wrongObject, { PikPakQualities.selectLegacy(options, QualityTier(QualityTier.SIDE, 720)) }, { PikPakQualities.select(options, QualityTier(QualityTier.SIDE, 720)) })
-        fallback("pikpakQualities.shown", wrongObject, { PikPakQualities.shownLegacy(options, QualityTier.HIGHEST, null) }, { PikPakQualities.shown(options, QualityTier.HIGHEST, null) })
-        fallback("pikpakQualities.asVariants", wrongObject, { PikPakQualities.asVariantsLegacy("g", "f", options) }, { PikPakQualities.asVariants("g", "f", options) })
-        fallback("pikpakQualities.compact", wrongObject, { PikPakQualities.compactLegacy(options[0]) }, { PikPakQualities.compact(options[0]) })
-        fallback("pikpakQualities.playingLabel", wrongObject, { PikPakQualities.playingLabelLegacy(options[0]) }, { PikPakQualities.playingLabel(options[0]) })
-        fallback("pikpakQualities.stripOriginalResolution", wrongObject, { PikPakQualities.stripOriginalResolutionLegacy("原文件 1080P") }, { PikPakQualities.stripOriginalResolution("原文件 1080P") })
+        fallback("pikpakQualities.fromDrafts", wrongObject, { PikPakQualities.fromDraftsLegacy(drafts) },{ caller -> PikPakQualities.fromDrafts(drafts, caller = caller) })
+        fallback("pikpakQualities.select", wrongObject, { PikPakQualities.selectLegacy(options, QualityTier(QualityTier.SIDE, 720)) },{ caller -> PikPakQualities.select(options, QualityTier(QualityTier.SIDE, 720), caller = caller) })
+        fallback("pikpakQualities.shown", wrongObject, { PikPakQualities.shownLegacy(options, QualityTier.HIGHEST, null) },{ caller -> PikPakQualities.shown(options, QualityTier.HIGHEST, null, caller = caller) })
+        fallback("pikpakQualities.asVariants", wrongObject, { PikPakQualities.asVariantsLegacy("g", "f", options) },{ caller -> PikPakQualities.asVariants("g", "f", options, caller = caller) })
+        fallback("pikpakQualities.compact", wrongObject, { PikPakQualities.compactLegacy(options[0]) },{ caller -> PikPakQualities.compact(options[0], caller = caller) })
+        fallback("pikpakQualities.playingLabel", wrongObject, { PikPakQualities.playingLabelLegacy(options[0]) },{ caller -> PikPakQualities.playingLabel(options[0], caller = caller) })
+        fallback("pikpakQualities.stripOriginalResolution", wrongObject, { PikPakQualities.stripOriginalResolutionLegacy("原文件 1080P") },{ caller -> PikPakQualities.stripOriginalResolution("原文件 1080P", caller = caller) })
 
         val refreshCatalog = CatalogEntity(
             id = "c", name = "目录", sourceKind = "imported", fileName = "a.json", storedPath = "",
@@ -811,100 +757,111 @@ class HostBusinessShapeFallbackTest {
         fallback(
             "catalogRefresh.writeFor",
             wrongObject,
-            { CatalogRefresh.writeForLegacy(refreshClips, refreshClips, true, RefreshKind.Updated) },
-            { CatalogRefresh.writeFor(refreshClips, refreshClips, true, RefreshKind.Updated) },
-        )
+            { CatalogRefresh.writeForLegacy(refreshClips, refreshClips, true, RefreshKind.Updated) },{ caller -> CatalogRefresh.writeFor(refreshClips, refreshClips, true, RefreshKind.Updated, caller = caller) })
         fallback(
             "catalogRefresh.rowAfter",
             wrongObject,
-            { CatalogRefresh.rowAfterLegacy(refreshCatalog, refreshClips, 99L) },
-            { CatalogRefresh.rowAfter(refreshCatalog, refreshClips, 99L) },
-        )
+            { CatalogRefresh.rowAfterLegacy(refreshCatalog, refreshClips, 99L) },{ caller -> CatalogRefresh.rowAfter(refreshCatalog, refreshClips, 99L, caller = caller) })
         fallback(
             "catalogRefresh.note",
             wrongObject,
-            { CatalogRefresh.noteLegacy(BatchProgress(), RefreshKind.Auth) },
-            { CatalogRefresh.note(BatchProgress(), RefreshKind.Auth) },
-        )
+            { CatalogRefresh.noteLegacy(BatchProgress(), RefreshKind.Auth) },{ caller -> CatalogRefresh.note(BatchProgress(), RefreshKind.Auth, caller = caller) })
 
         fallback(
             "cmsRepository.isFresh",
             wrongObject,
-            { CmsCachePolicy.isFreshLegacy(100L, 50L, 60L, true) },
-            { CmsCachePolicy.isFresh(100L, 50L, 60L, true) },
-        )
+            { CmsCachePolicy.isFreshLegacy(100L, 50L, 60L, true) },{ caller -> CmsCachePolicy.isFresh(100L, 50L, 60L, true, caller = caller) })
         fallback(
             "cmsRepository.overflowIds",
             wrongObject,
-            { CmsCachePolicy.overflowIdsLegacy(listOf("a", "b", "c"), 2) },
-            { CmsCachePolicy.overflowIds(listOf("a", "b", "c"), 2) },
-        )
+            { CmsCachePolicy.overflowIdsLegacy(listOf("a", "b", "c"), 2) },{ caller -> CmsCachePolicy.overflowIds(listOf("a", "b", "c"), 2, caller = caller) })
         fallback(
             "cmsRepository.browsePlan",
             wrongObject,
-            { cmsBrowsePlanLegacy("动作", 2) },
-            { cmsBrowsePlanData("动作", 2) },
-        )
+            { cmsBrowsePlanLegacy("动作", 2) },{ caller -> cmsBrowsePlanData("动作", 2, caller = caller) })
         fallback(
             "cmsRepository.searchPlan",
             wrongObject,
-            { cmsSearchPlanLegacy(" 词 ", 2) },
-            { cmsSearchPlanData(" 词 ", 2) },
-        )
+            { cmsSearchPlanLegacy(" 词 ", 2) },{ caller -> cmsSearchPlanData(" 词 ", 2, caller = caller) })
         fallback(
             "cmsCacheFirst.retriable",
             wrongObject,
-            { IdempotentRetry.retriableLegacy(CmsError.Timeout()) },
-            { IdempotentRetry.retriable(CmsError.Timeout()) },
-        )
+            { IdempotentRetry.retriableLegacy(CmsError.Timeout()) },{ caller -> IdempotentRetry.retriable(CmsError.Timeout(), caller = caller) })
 
         fallback(
             "pluginRepo.acceptedPlaybackUrl",
             wrongObject,
-            { acceptedPlaybackUrlLegacy("https://cdn.example/a.mp4") },
-            { acceptedPlaybackUrl("https://cdn.example/a.mp4") },
-        )
+            { acceptedPlaybackUrlLegacy("https://cdn.example/a.mp4") },{ caller -> acceptedPlaybackUrl("https://cdn.example/a.mp4", caller = caller) })
         fallback(
             "pluginRepo.cacheQuery",
             wrongObject,
-            { pluginCacheQueryLegacy("raw", " hot ") },
-            { pluginCacheQuery("raw", " hot ") },
-        )
+            { pluginCacheQueryLegacy("raw", " hot ") },{ caller -> pluginCacheQuery("raw", " hot ", caller = caller) })
         fallback(
             "pluginRepo.cacheVod",
             wrongObject,
-            { pluginCacheVodLegacy("v1", "post") },
-            { pluginCacheVod("v1", "post") },
-        )
+            { pluginCacheVodLegacy("v1", "post") },{ caller -> pluginCacheVod("v1", "post", caller = caller) })
         fallback(
             "pluginRepo.jsonQuote",
             wrongObject,
-            { pluginJsonQuoteLegacy("a\"b\\n") },
-            { pluginJsonQuote("a\"b\\n") },
-        )
+            { pluginJsonQuoteLegacy("a\"b\\n") },{ caller -> pluginJsonQuote("a\"b\\n", caller = caller) })
         fallback(
             "pluginRepo.splitLines",
             wrongObject,
-            { pluginSplitLinesLegacy(" a \nb ") },
-            { pluginSplitLines(" a \nb ") },
-        )
+            { pluginSplitLinesLegacy(" a \nb ") },{ caller -> pluginSplitLines(" a \nb ", caller = caller) })
         fallback(
             "libraryRepository.dedupe",
             wrongObject,
-            { libraryDedupeRowsLegacy(refreshClips) },
-            { libraryDedupeRows(refreshClips) },
-        )
+            { libraryDedupeRowsLegacy(refreshClips) },{ caller -> libraryDedupeRows(refreshClips, caller = caller) })
         fallback(
             "libraryRepository.sideShelf",
             wrongObject,
-            { librarySideShelfLegacy("plugin") },
-            { librarySideShelf("plugin") },
-        )
+            { librarySideShelfLegacy("plugin") },{ caller -> librarySideShelf("plugin", caller = caller) })
         fallback(
             "libraryRepository.preferredCatalogId",
             wrongObject,
-            { libraryPreferredCatalogIdLegacy(listOf(refreshCatalog)) },
-            { libraryPreferredCatalogId(listOf(refreshCatalog)) },
+            { libraryPreferredCatalogIdLegacy(listOf(refreshCatalog)) },{ caller -> libraryPreferredCatalogId(listOf(refreshCatalog), caller = caller) })
+        fallback(
+            "cmsUrls.host",
+            wrongObject,
+            { CmsUrls.hostLegacy("https://Example.com/a") },
+            { caller -> CmsUrls.host("https://Example.com/a", caller) },
+        )
+        fallback(
+            "cmsUrls.origin",
+            wrongObject,
+            { CmsUrls.originLegacy("https://Example.com/a") },
+            { caller -> CmsUrls.origin("https://Example.com/a", caller) },
+        )
+        fallback(
+            "cmsUrls.resolveCover",
+            wrongObject,
+            { CmsUrls.resolveCoverLegacy("https://Example.com/a", "/x.jpg") },
+            { caller -> CmsUrls.resolveCover("https://Example.com/a", "/x.jpg", caller) },
+        )
+        fallback(
+            "cmsUrls.blockedHost",
+            wrongObject,
+            { CmsUrls.blockedHostLegacy("127.0.0.1") },
+            { caller -> CmsUrls.blockedHost("127.0.0.1", caller) },
+        )
+        fallback(
+            "cmsUrls.classifyApi",
+            wrongObject,
+            { CmsUrls.classifyApiLegacy("https://example.com/a") },
+            { caller -> CmsUrls.classifyApi("https://example.com/a", caller) },
+        )
+        fallback(
+            "cmsUrls.normalizeListUrl",
+            wrongObject,
+            { CmsUrls.normalizeListUrlLegacy("example.com/a") },
+            { caller -> CmsUrls.normalizeListUrl("example.com/a", caller) },
+        )
+        val proxySelected = listOf(java.net.Proxy(java.net.Proxy.Type.HTTP, java.net.InetSocketAddress("127.0.0.1", 7890)))
+        fallback(
+            "cmsProxy.decide",
+            wrongObject,
+            { CmsProxy.decideLegacy(false, "", 1080, "", 80, "", 443, proxySelected) },
+            { caller -> CmsProxy.decide(false, "", 1080, "", 80, "", 443, proxySelected, caller) },
         )
     }
 
@@ -973,6 +930,16 @@ class HostBusinessShapeFallbackTest {
             libraryDedupeRows(refreshClips)
             librarySideShelf("plugin")
             libraryPreferredCatalogId(listOf(refreshCatalog))
+            CmsUrls.host("https://Example.com/a")
+            CmsUrls.origin("https://Example.com/a")
+            CmsUrls.resolveCover("https://Example.com/a", "/x.jpg")
+            CmsUrls.blockedHost("127.0.0.1")
+            CmsUrls.classifyApi("https://example.com/a")
+            CmsUrls.normalizeListUrl("example.com/a")
+            CmsProxy.decide(
+                false, "", 1080, "http.prop", 8080, "", 443,
+                listOf(java.net.Proxy(java.net.Proxy.Type.HTTP, java.net.InetSocketAddress("127.0.0.1", 7890))),
+            )
         } finally {
             // no persistent state changed by these pure calls
         }
@@ -985,16 +952,21 @@ class HostBusinessShapeFallbackTest {
         val legacySnapshot = normalizedSnapshot()
         PluginInlinePlaylists.clear()
         val before = HostBusinessNative.shapeFallbackCount()
-        HostBusinessNative.testCallOverride = { op, _ ->
-            if (op == "pluginInline.register") HostBusinessResult.Success(JsonObject(mapOf("url" to JsonPrimitive(""), "entries" to JsonObject(emptyMap())))) else null
-        }
         try {
-            val actual = PluginInlinePlaylists.register("demo", "#EXTM3U\nseg.ts\n", "https://cdn.example/play/")
+            val caller = testCaller(
+                "pluginInline.register",
+                JsonObject(mapOf("url" to JsonPrimitive(""), "entries" to JsonObject(emptyMap()))),
+            )
+            val actual = PluginInlinePlaylists.register(
+                "demo",
+                "#EXTM3U\nseg.ts\n",
+                "https://cdn.example/play/",
+                caller = caller,
+            )
             assertEquals(normalize(legacy), normalize(actual))
             assertEquals(legacySnapshot, normalizedSnapshot())
             assertTrue("expected shape fallback for pluginInline.register", HostBusinessNative.shapeFallbackCount() > before)
         } finally {
-            HostBusinessNative.testCallOverride = null
             PluginInlinePlaylists.clear()
         }
     }
@@ -1006,19 +978,23 @@ class HostBusinessShapeFallbackTest {
 
     private fun normalize(value: String): String = scopeRegex.replace(value, "<SCOPE>")
 
-    private fun <T> fallback(op: String, wrong: JsonElement, legacy: () -> T, actual: () -> T) {
+    private fun testCaller(op: String, wrong: JsonElement): HostBusinessCaller =
+        HostBusinessCaller { calledOp, payload ->
+            if (calledOp == op) HostBusinessResult.Success(wrong) else HostBusinessNative.call(calledOp, payload)
+        }
+
+    private fun <T> fallback(
+        op: String,
+        wrong: JsonElement,
+        legacy: () -> T,
+        actual: (HostBusinessCaller) -> T,
+    ) {
         val before = HostBusinessNative.shapeFallbackCount()
-        HostBusinessNative.testCallOverride = { calledOp, _ ->
-            if (calledOp == op) HostBusinessResult.Success(wrong) else null
-        }
-        try {
-            val expected = outcome(legacy)
-            val observed = outcome(actual)
-            assertEquals("wrong shape for $op must equal legacy result", expected, observed)
-            assertTrue("wrong shape for $op must request fallback", HostBusinessNative.shapeFallbackCount() > before)
-        } finally {
-            HostBusinessNative.testCallOverride = null
-        }
+        val caller = testCaller(op, wrong)
+        val expected = outcome(legacy)
+        val observed = outcome { actual(caller) }
+        assertEquals("wrong shape for $op must equal legacy result", expected, observed)
+        assertTrue("wrong shape for $op must request fallback", HostBusinessNative.shapeFallbackCount() > before)
     }
 
     private fun outcome(block: () -> Any?): String {

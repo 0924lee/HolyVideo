@@ -21,6 +21,7 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlin.math.abs
+import com.holyvideo.app.business.HostBusinessCaller
 
 data class PikPakCollectResult(
     val json: String,
@@ -39,9 +40,9 @@ object PikPakCatalog {
         accountId: String,
         folderId: String,
         folderPath: String,
-        videos: List<PikPakNode>,
+        videos: List<PikPakNode>, caller: HostBusinessCaller = HostBusinessNative
     ): String {
-        when (val result = HostBusinessNative.call("pikpak.document", buildJsonObject {
+        when (val result = caller.call("pikpak.document", buildJsonObject {
             put("title", title)
             put("accountId", accountId)
             put("folderId", folderId)
@@ -191,8 +192,12 @@ object PikPakQualities {
         .thenByDescending { it.bitRate }
         .thenByDescending { it.original }
 
-    fun select(options: List<PikPakQuality>, tier: QualityTier): PikPakQuality? {
-        when (val result = pickIndexWithStatus("pikpakQualities.select", options, tier)) {
+    fun select(
+        options: List<PikPakQuality>,
+        tier: QualityTier,
+        caller: HostBusinessCaller = HostBusinessNative,
+    ): PikPakQuality? {
+        when (val result = pickIndexWithStatus("pikpakQualities.select", options, tier, caller = caller)) {
             is PickResult.Found -> return result.quality
             PickResult.NullResult -> return null
             PickResult.Fallback -> Unit
@@ -206,7 +211,7 @@ object PikPakQualities {
         data object Fallback : PickResult
     }
 
-    private fun pickIndexWithStatus(op: String, options: List<PikPakQuality>, tier: QualityTier, startedUrl: String? = null): PickResult {
+    private fun pickIndexWithStatus(op: String, options: List<PikPakQuality>, tier: QualityTier, startedUrl: String? = null, caller: HostBusinessCaller = HostBusinessNative): PickResult {
         val payload = buildJsonObject {
             put("options", buildJsonArray { options.forEach { add(pikPakQualityJson(it)) } })
             put("tierKind", tier.kind)
@@ -215,7 +220,7 @@ object PikPakQualities {
                 put("startedUrl", startedUrl?.let(::JsonPrimitive) ?: JsonNull)
             }
         }
-        return when (val result = HostBusinessNative.call(op, payload)) {
+        return when (val result = caller.call(op, payload)) {
             is HostBusinessResult.Success -> {
                 val mapped = result.strictMap(op) { data ->
                     if (data is JsonNull) {
@@ -262,8 +267,13 @@ object PikPakQualities {
      * rank another one first; that one is used only after the user picks it or
      * on the next open.
      */
-    fun shown(options: List<PikPakQuality>, tier: QualityTier, startedUrl: String?): PikPakQuality? {
-        when (val result = pickIndexWithStatus("pikpakQualities.shown", options, tier, startedUrl)) {
+    fun shown(
+        options: List<PikPakQuality>,
+        tier: QualityTier,
+        startedUrl: String?,
+        caller: HostBusinessCaller = HostBusinessNative,
+    ): PikPakQuality? {
+        when (val result = pickIndexWithStatus("pikpakQualities.shown", options, tier, startedUrl, caller)) {
             is PickResult.Found -> return result.quality
             PickResult.NullResult -> return null
             PickResult.Fallback -> Unit
@@ -279,8 +289,8 @@ object PikPakQualities {
         return selectLegacy(options, tier)
     }
 
-    fun asVariants(gcid: String, fileId: String, options: List<PikPakQuality>): List<SourceVariant> {
-        when (val result = HostBusinessNative.call("pikpakQualities.asVariants", buildJsonObject {
+    fun asVariants(gcid: String, fileId: String, options: List<PikPakQuality>, caller: HostBusinessCaller = HostBusinessNative): List<SourceVariant> {
+        when (val result = caller.call("pikpakQualities.asVariants", buildJsonObject {
             put("gcid", gcid)
             put("fileId", fileId)
             put("options", buildJsonArray { options.forEach { add(pikPakQualityJson(it)) } })
@@ -301,8 +311,8 @@ object PikPakQualities {
         return options.map { it.variant(gcid, fileId) }
     }
 
-    fun compact(option: PikPakQuality): String {
-        when (val result = HostBusinessNative.call("pikpakQualities.compact", buildJsonObject {
+    fun compact(option: PikPakQuality, caller: HostBusinessCaller = HostBusinessNative): String {
+        when (val result = caller.call("pikpakQualities.compact", buildJsonObject {
             put("option", pikPakQualityJson(option))
         })) {
             is HostBusinessResult.Success -> {
@@ -328,8 +338,8 @@ object PikPakQualities {
      * The line under the quality button. 「原文件 1080P」 shows as the
      * resolution alone. A bare 「原文件」 and transcode names stay as they are.
      */
-    fun playingLabel(option: PikPakQuality): String {
-        when (val result = HostBusinessNative.call("pikpakQualities.playingLabel", buildJsonObject {
+    fun playingLabel(option: PikPakQuality, caller: HostBusinessCaller = HostBusinessNative): String {
+        when (val result = caller.call("pikpakQualities.playingLabel", buildJsonObject {
             put("option", pikPakQualityJson(option))
         })) {
             is HostBusinessResult.Success -> {
@@ -347,8 +357,8 @@ object PikPakQualities {
     internal fun playingLabelLegacy(option: PikPakQuality): String =
         stripOriginalResolutionLegacy(compactLegacy(option))
 
-    fun stripOriginalResolution(label: String): String {
-        when (val result = HostBusinessNative.call("pikpakQualities.stripOriginalResolution", buildJsonObject {
+    fun stripOriginalResolution(label: String, caller: HostBusinessCaller = HostBusinessNative): String {
+        when (val result = caller.call("pikpakQualities.stripOriginalResolution", buildJsonObject {
             put("label", label)
         })) {
             is HostBusinessResult.Success -> {
@@ -372,8 +382,8 @@ object PikPakQualities {
      * Only rows the API actually returned. A missing 720p is not added.
      * [includeUnlinked] is for tests that already decided a row is real.
      */
-    fun fromDrafts(drafts: List<PikPakVariantDraft>): List<PikPakQuality> {
-        when (val result = HostBusinessNative.call("pikpakQualities.fromDrafts", buildJsonObject {
+    fun fromDrafts(drafts: List<PikPakVariantDraft>, caller: HostBusinessCaller = HostBusinessNative): List<PikPakQuality> {
+        when (val result = caller.call("pikpakQualities.fromDrafts", buildJsonObject {
             put("drafts", buildJsonArray { drafts.forEach { add(pikPakDraftJson(it)) } })
         })) {
             is HostBusinessResult.Success -> {

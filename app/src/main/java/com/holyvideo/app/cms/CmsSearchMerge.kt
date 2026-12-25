@@ -11,6 +11,7 @@ import com.holyvideo.app.plugin.PluginRoutes
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import com.holyvideo.app.business.HostBusinessCaller
 
 /**
  * Search result pages sometimes repeat a vodId that was already on an earlier
@@ -18,8 +19,8 @@ import kotlinx.serialization.json.put
  * rows and still give every cell a unique key.
  */
 object CmsSearchMerge {
-    fun stableId(item: CmsItem): String {
-        when (val result = HostBusinessNative.call("cmsSearch.stableId", buildJsonObject { put("item", mergeItemJson(item)) })) {
+    fun stableId(item: CmsItem, caller: HostBusinessCaller = HostBusinessNative): String {
+        when (val result = caller.call("cmsSearch.stableId", buildJsonObject { put("item", mergeItemJson(item)) })) {
             is HostBusinessResult.Success -> {
                 val mapped = result.strictMap("cmsSearch.stableId") { expectStringValue(it, "cmsSearch.stableId") }
                 if (mapped.isSuccess) return mapped.getOrThrow()
@@ -37,8 +38,8 @@ object CmsSearchMerge {
     }
 
     /** Keep the first occurrence of each stable id; append only unseen rows. */
-    fun append(existing: List<CmsItem>, incoming: List<CmsItem>): List<CmsItem> {
-        when (val result = HostBusinessNative.call("cmsSearch.append", buildJsonObject {
+    fun append(existing: List<CmsItem>, incoming: List<CmsItem>, caller: HostBusinessCaller = HostBusinessNative): List<CmsItem> {
+        when (val result = caller.call("cmsSearch.append", buildJsonObject {
             put("existing", buildJsonArray { existing.forEach { add(mergeItemJson(it)) } })
             put("incoming", buildJsonArray { incoming.forEach { add(mergeItemJson(it)) } })
         })) {
@@ -85,8 +86,8 @@ object CmsSearchMerge {
     }
 
     /** Unique Lazy key even when two rows somehow share a stable id. */
-    fun gridKey(item: CmsItem, index: Int): String {
-        when (val result = HostBusinessNative.call("cmsSearch.gridKey", buildJsonObject {
+    fun gridKey(item: CmsItem, index: Int, caller: HostBusinessCaller = HostBusinessNative): String {
+        when (val result = caller.call("cmsSearch.gridKey", buildJsonObject {
             put("item", mergeItemJson(item))
             put("index", index)
         })) {

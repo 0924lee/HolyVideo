@@ -18,6 +18,7 @@ import java.util.LinkedHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import com.holyvideo.app.business.HostBusinessCaller
 
 /**
  * Cross-session disk pool for CMS plugin media ranges.
@@ -278,8 +279,8 @@ internal object CmsDiskRangeCache {
         }
     }
 
-    internal fun entryId(stableKey: String, start: Long): String {
-        when (val result = HostBusinessNative.call("cmsDiskRange.entryId", buildJsonObject {
+    internal fun entryId(stableKey: String, start: Long, caller: HostBusinessCaller = HostBusinessNative): String {
+        when (val result = caller.call("cmsDiskRange.entryId", buildJsonObject {
             put("stableKey", stableKey)
             put("start", start)
         })) {

@@ -15,6 +15,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import com.holyvideo.app.business.HostBusinessCaller
 
 /**
  * In-memory host for plugin-supplied HLS playlists.
@@ -83,10 +84,10 @@ object PluginInlinePlaylists {
         sourceId: String,
         playlist: String,
         baseUrl: String?,
-        children: Map<String, String> = emptyMap(),
+        children: Map<String, String> = emptyMap(), caller: HostBusinessCaller = HostBusinessNative
     ): String {
         val scope = UUID.randomUUID().toString().replace("-", "").take(16)
-        when (val outcome = HostBusinessNative.call("pluginInline.register", buildJsonObject {
+        when (val outcome = caller.call("pluginInline.register", buildJsonObject {
             put("sourceId", sourceId)
             put("playlist", playlist)
             if (baseUrl == null) put("baseUrl", JsonNull) else put("baseUrl", baseUrl)

@@ -12,6 +12,7 @@ import com.holyvideo.app.business.strictMap
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import com.holyvideo.app.business.HostBusinessCaller
 
 /**
  * Small per-URL opening-window cache for clear progressive CMS media.
@@ -50,7 +51,7 @@ internal object CmsMediaHeadCache {
      */
     private data class HeadPlan(val useHead: Boolean, val from: Int, val want: Int, val rangeLimit: Int)
 
-    private fun nativePlan(position: Long, length: Long, hit: Entry?): HeadPlan? {
+    private fun nativePlan(position: Long, length: Long, hit: Entry?, caller: HostBusinessCaller = HostBusinessNative): HeadPlan? {
         val payload = buildJsonObject {
             put("position", position)
             put("length", length)
@@ -59,7 +60,7 @@ internal object CmsMediaHeadCache {
             put("warmHeadBytes", CmsCencOpenPlan.WARM_HEAD_BYTES)
             put("rangeMaxSlice", CmsRangeCache.MAX_SLICE_BYTES)
         }
-        return when (val result = HostBusinessNative.call("cmsMediaHead.takePlan", payload)) {
+        return when (val result = caller.call("cmsMediaHead.takePlan", payload)) {
             is HostBusinessResult.Success -> {
                 val mapped = result.strictMap("cmsMediaHead.takePlan") { data ->
                     val obj = expectJsonObject(data, "cmsMediaHead.takePlan")
@@ -88,10 +89,15 @@ internal object CmsMediaHeadCache {
         }
     }
 
-    fun takePrefix(url: String, position: Long, length: Long): Entry? {
+    fun takePrefix(
+        url: String,
+        position: Long,
+        length: Long,
+        caller: HostBusinessCaller = HostBusinessNative,
+    ): Entry? {
         if (position < 0L) return null
         val hit = cache[url]
-        val plan = nativePlan(position, length, hit) ?: return takePrefixLegacy(url, position, length, hit)
+        val plan = nativePlan(position, length, hit, caller) ?: return takePrefixLegacy(url, position, length, hit)
         if (plan.useHead && hit != null) {
             val slice = if (plan.from == 0 && plan.want == hit.bytes.size) {
                 hit.bytes

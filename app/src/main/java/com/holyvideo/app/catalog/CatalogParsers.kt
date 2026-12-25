@@ -27,6 +27,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
+import com.holyvideo.app.business.HostBusinessCaller
 
 object CatalogParsers {
     private val json = Json {
@@ -41,8 +42,8 @@ object CatalogParsers {
             """(?i)https?://(?:www\.)?(?:mobile\.)?(?:x|twitter|fxtwitter|vxtwitter)\.com/([^/\s?#)]+)/status/(\d+)""",
     )
 
-    fun parseFile(fileName: String, text: String): ParsedFile {
-        when (val result = HostBusinessNative.call("catalog.parseFile", buildJsonObject {
+    fun parseFile(fileName: String, text: String, caller: HostBusinessCaller = HostBusinessNative): ParsedFile {
+        when (val result = caller.call("catalog.parseFile", buildJsonObject {
             put("fileName", fileName)
             put("text", text)
         })) {
@@ -79,8 +80,8 @@ object CatalogParsers {
         }
     }
 
-    fun parseJson(fileName: String, text: String): ParsedFile {
-        when (val result = HostBusinessNative.call("catalog.parseJson", buildJsonObject {
+    fun parseJson(fileName: String, text: String, caller: HostBusinessCaller = HostBusinessNative): ParsedFile {
+        when (val result = caller.call("catalog.parseJson", buildJsonObject {
             put("fileName", fileName)
             put("text", text)
         })) {
@@ -213,8 +214,8 @@ object CatalogParsers {
         )
     }
 
-    fun parseMarkdown(fileName: String, text: String): ParsedFile {
-        when (val result = HostBusinessNative.call("catalog.parseMarkdown", buildJsonObject {
+    fun parseMarkdown(fileName: String, text: String, caller: HostBusinessCaller = HostBusinessNative): ParsedFile {
+        when (val result = caller.call("catalog.parseMarkdown", buildJsonObject {
             put("fileName", fileName)
             put("text", text)
         })) {
@@ -268,8 +269,8 @@ object CatalogParsers {
         )
     }
 
-    fun parseCsv(fileName: String, text: String): ParsedFile {
-        when (val result = HostBusinessNative.call("catalog.parseCsv", buildJsonObject {
+    fun parseCsv(fileName: String, text: String, caller: HostBusinessCaller = HostBusinessNative): ParsedFile {
+        when (val result = caller.call("catalog.parseCsv", buildJsonObject {
             put("fileName", fileName)
             put("text", text)
         })) {
@@ -307,8 +308,8 @@ object CatalogParsers {
         )
     }
 
-    fun suggestName(fileName: String, posts: List<PostRecord>, metaName: String): String {
-        when (val result = HostBusinessNative.call("catalog.suggestName", buildJsonObject {
+    fun suggestName(fileName: String, posts: List<PostRecord>, metaName: String, caller: HostBusinessCaller = HostBusinessNative): String {
+        when (val result = caller.call("catalog.suggestName", buildJsonObject {
             put("fileName", fileName)
             put("posts", buildJsonArray { posts.forEach { add(postJson(it)) } })
             put("metaName", metaName)
@@ -340,8 +341,8 @@ object CatalogParsers {
         return base.ifBlank { grouped.ifBlank { "未命名目录" } }
     }
 
-    fun groupName(posts: List<PostRecord>): String {
-        when (val result = HostBusinessNative.call("catalog.groupName", buildJsonObject {
+    fun groupName(posts: List<PostRecord>, caller: HostBusinessCaller = HostBusinessNative): String {
+        when (val result = caller.call("catalog.groupName", buildJsonObject {
             put("posts", buildJsonArray { posts.forEach { add(postJson(it)) } })
         })) {
             is HostBusinessResult.Success -> {
@@ -364,8 +365,8 @@ object CatalogParsers {
         }
     }
 
-    fun canonicalPostUrl(account: String, postId: String, raw: String): String {
-        when (val result = HostBusinessNative.call("catalog.canonicalPostUrl", buildJsonObject {
+    fun canonicalPostUrl(account: String, postId: String, raw: String, caller: HostBusinessCaller = HostBusinessNative): String {
+        when (val result = caller.call("catalog.canonicalPostUrl", buildJsonObject {
             put("account", account)
             put("postId", postId)
             put("raw", raw)
@@ -393,8 +394,8 @@ object CatalogParsers {
         }
     }
 
-    fun parseStatus(raw: String): Pair<String, String>? {
-        when (val result = HostBusinessNative.call("catalog.parseStatus", buildJsonObject { put("raw", raw) })) {
+    fun parseStatus(raw: String, caller: HostBusinessCaller = HostBusinessNative): Pair<String, String>? {
+        when (val result = caller.call("catalog.parseStatus", buildJsonObject { put("raw", raw) })) {
             is HostBusinessResult.Success -> {
                 val mapped = result.strictMap("catalog.parseStatus") { data ->
                     when (data) {
@@ -537,8 +538,8 @@ object CatalogParsers {
         }
     }
 
-    fun parseCsvRows(text: String): List<List<String>> {
-        when (val result = HostBusinessNative.call("catalog.parseCsvRows", buildJsonObject { put("text", text) })) {
+    fun parseCsvRows(text: String, caller: HostBusinessCaller = HostBusinessNative): List<List<String>> {
+        when (val result = caller.call("catalog.parseCsvRows", buildJsonObject { put("text", text) })) {
             is HostBusinessResult.Success -> {
                 val mapped = result.strictMap("catalog.parseCsvRows") { data ->
                     expectJsonArray(data, "catalog.parseCsvRows").mapIndexed { rowIndex, row ->

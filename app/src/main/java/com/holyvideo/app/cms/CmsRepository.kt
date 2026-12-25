@@ -37,6 +37,7 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.util.UUID
+import com.holyvideo.app.business.HostBusinessCaller
 
 class CmsRepository(
     private val db: HolyVideoDatabase,
@@ -341,8 +342,8 @@ private fun CmsWrite.catalogId(): String = when (this) {
 
 
 internal object CmsCachePolicy {
-    fun isFresh(now: Long, fetchedAt: Long, ttl: Long, hasValue: Boolean): Boolean {
-        when (val result = HostBusinessNative.call("cmsRepository.isFresh", buildJsonObject {
+    fun isFresh(now: Long, fetchedAt: Long, ttl: Long, hasValue: Boolean, caller: HostBusinessCaller = HostBusinessNative): Boolean {
+        when (val result = caller.call("cmsRepository.isFresh", buildJsonObject {
             put("now", now)
             put("fetchedAt", fetchedAt)
             put("ttl", ttl)
@@ -363,8 +364,8 @@ internal object CmsCachePolicy {
     fun isFreshLegacy(now: Long, fetchedAt: Long, ttl: Long, hasValue: Boolean): Boolean =
         hasValue && now - fetchedAt < ttl
 
-    fun overflowIds(ids: List<String>, cap: Int): List<String> {
-        when (val result = HostBusinessNative.call("cmsRepository.overflowIds", buildJsonObject {
+    fun overflowIds(ids: List<String>, cap: Int, caller: HostBusinessCaller = HostBusinessNative): List<String> {
+        when (val result = caller.call("cmsRepository.overflowIds", buildJsonObject {
             put("ids", buildJsonArray { ids.forEach { add(JsonPrimitive(it)) } })
             put("cap", cap)
         })) {
@@ -413,8 +414,8 @@ private fun parseParams(element: kotlinx.serialization.json.JsonElement, what: S
     return out
 }
 
-internal fun cmsBrowsePlanData(typeId: String?, page: Int): CmsPagePlan {
-    when (val result = HostBusinessNative.call("cmsRepository.browsePlan", buildJsonObject {
+internal fun cmsBrowsePlanData(typeId: String?, page: Int, caller: HostBusinessCaller = HostBusinessNative): CmsPagePlan {
+    when (val result = caller.call("cmsRepository.browsePlan", buildJsonObject {
         put("typeId", typeId?.let(::JsonPrimitive) ?: JsonNull)
         put("page", page)
     })) {
@@ -446,8 +447,8 @@ internal fun cmsBrowsePlanLegacy(typeId: String?, page: Int): CmsPagePlan {
     return CmsPagePlan(kind, query, params)
 }
 
-internal fun cmsSearchPlanData(word: String, page: Int): CmsSearchPlanData {
-    when (val result = HostBusinessNative.call("cmsRepository.searchPlan", buildJsonObject {
+internal fun cmsSearchPlanData(word: String, page: Int, caller: HostBusinessCaller = HostBusinessNative): CmsSearchPlanData {
+    when (val result = caller.call("cmsRepository.searchPlan", buildJsonObject {
         put("word", word)
         put("page", page)
     })) {

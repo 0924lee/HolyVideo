@@ -10,6 +10,7 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import com.holyvideo.app.business.HostBusinessCaller
 
 /**
  * Drop sexual or exploitative posts about minors, or anyone presented as under 21.
@@ -32,8 +33,8 @@ object XSafety {
             "|(?<![a-z])sex(?![a-z])",
     )
 
-    fun disallowed(vararg parts: String): Boolean {
-        when (val result = HostBusinessNative.call("xSafety.disallowed", buildJsonObject {
+    fun disallowed(vararg parts: String, caller: HostBusinessCaller = HostBusinessNative): Boolean {
+        when (val result = caller.call("xSafety.disallowed", buildJsonObject {
             put("parts", buildJsonArray { parts.forEach { add(JsonPrimitive(it)) } })
         })) {
             is HostBusinessResult.Success -> {

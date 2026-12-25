@@ -22,6 +22,7 @@ import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import com.holyvideo.app.business.HostBusinessCaller
 
 internal data class XCatalogDraft(
     val json: String,
@@ -50,9 +51,9 @@ internal object XCatalogWriter {
         includeRetweets: Boolean,
         skipReplies: Boolean,
         keepForeignVideos: Boolean = false,
-        splitAfter: Int = 400,
+        splitAfter: Int = 400, caller: HostBusinessCaller = HostBusinessNative
     ): XCatalogDraft {
-        when (val result = HostBusinessNative.call("xCatalogWriter.build", buildJsonObject {
+        when (val result = caller.call("xCatalogWriter.build", buildJsonObject {
             put("rawPosts", buildJsonArray { rawPosts.forEach { add(rawPostJson(it)) } })
             put("account", account)
             put("ownerId", ownerId)

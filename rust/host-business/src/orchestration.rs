@@ -1123,3 +1123,54 @@ pub fn library_dedupe_payload(payload: &Value) -> BizResult<Value> {
     .map_err(|e| BizError::native(format!("rows payload: {}", e)))?;
     serde_json::to_value(library_dedupe(&rows)).map_err(|e| BizError::native(e.to_string()))
 }
+
+// ---------- Proxy decision ----------
+
+pub struct ProxyDecision {
+    pub kind: &'static str,
+    pub host: String,
+    pub port: i32,
+}
+
+pub fn proxy_decide(
+    https: bool,
+    socks_host: &str,
+    socks_port: i32,
+    http_host: &str,
+    http_port: i32,
+    https_host: &str,
+    https_port: i32,
+    selected: &[(String, bool, String, i32)],
+) -> ProxyDecision {
+    if !is_blank(socks_host) && (1..=65535).contains(&socks_port) {
+        return ProxyDecision { kind: "socks", host: socks_host.trim().to_string(), port: socks_port };
+    }
+    for (kind, has_address, host, port) in selected {
+        if kind == "socks" && *has_address {
+            let trimmed = host.trim();
+            if !trimmed.is_empty() {
+                let chosen = if (1..=65535).contains(port) { *port } else { 1080 };
+                return ProxyDecision { kind: "socks", host: trimmed.to_string(), port: chosen };
+            }
+        }
+    }
+    for (kind, has_address, host, port) in selected {
+        if kind == "http" && *has_address {
+            let trimmed = host.trim();
+            if !trimmed.is_empty() {
+                let chosen = if (1..=65535).contains(port) { *port } else { 80 };
+                return ProxyDecision { kind: "http", host: trimmed.to_string(), port: chosen };
+            }
+        }
+    }
+    let property_host = if https && !is_blank(https_host) { https_host } else { http_host };
+    let property_port = if https && !is_blank(https_host) { https_port } else { http_port };
+    if !is_blank(property_host) && (1..=65535).contains(&property_port) {
+        return ProxyDecision {
+            kind: "http",
+            host: property_host.trim().to_string(),
+            port: property_port,
+        };
+    }
+    ProxyDecision { kind: "none", host: String::new(), port: 0 }
+}

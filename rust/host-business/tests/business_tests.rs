@@ -33,6 +33,11 @@ fn urls_classification_and_blocked_hosts() {
     assert!(!cms_urls::blocked_host("example.com"));
     assert_eq!(cms_urls::cms_host("https://Example.com/a"), "example.com");
     assert_eq!(cms_urls::cms_resolve_cover("https://api.example.com/x", "/a.jpg"), "https://api.example.com/a.jpg");
+    assert_eq!(cms_urls::normalize_list_url("example.com/api.php/").unwrap(), "https://example.com/api.php");
+    assert_eq!(cms_urls::normalize_list_url("https://Example.com/a/b").unwrap(), "https://example.com/a/b");
+    assert_eq!(cms_urls::normalize_list_url("http://example.com/a").unwrap_err().message, "只接受 HTTPS 清单地址，不会改成明文 HTTP。");
+    assert_eq!(cms_urls::normalize_list_url("https://user:pw@example.com/a").unwrap_err().message, "地址里不能带用户名或密码。");
+    assert_eq!(cms_urls::normalize_list_url("https://127.0.0.1/a").unwrap_err().message, "不能拉取内网或本机地址。");
     let json = br#"{"api_site":{"a":"https://example.com/x"}}"#;
     let base58 = cms_urls::payload::encode_base58(json);
     assert_eq!(cms_urls::payload::reveal(&base58), String::from_utf8(json.to_vec()).unwrap());
@@ -757,4 +762,25 @@ fn refresh_repository_and_library_orchestration() {
     assert_eq!(orchestration::library_preferred_catalog_id(&[]), "all");
     assert!(orchestration::cms_cache_retriable(false, true, false, true, false));
     assert!(!orchestration::cms_cache_retriable(false, false, false, true, true));
+}
+
+#[test]
+fn proxy_decision_rules() {
+    use host_business::orchestration::proxy_decide;
+    let d = proxy_decide(false, "socks.local", 1080, "http.local", 8080, "https.local", 8443, &[]);
+    assert_eq!((d.kind, d.host.as_str(), d.port), ("socks", "socks.local", 1080));
+    let d = proxy_decide(false, "", 1080, "http.local", 8080, "https.local", 8443, &[]);
+    assert_eq!((d.kind, d.host.as_str(), d.port), ("http", "http.local", 8080));
+    let d = proxy_decide(true, "", 1080, "http.local", 8080, "https.local", 8443, &[]);
+    assert_eq!((d.kind, d.host.as_str(), d.port), ("http", "https.local", 8443));
+    let selected = vec![
+        ("http".to_string(), true, "selected-http".to_string(), 7890),
+        ("socks".to_string(), true, "selected-socks".to_string(), 0),
+    ];
+    let d = proxy_decide(true, "", 1080, "", 80, "", 443, &selected);
+    assert_eq!((d.kind, d.host.as_str(), d.port), ("socks", "selected-socks", 1080));
+    let d = proxy_decide(true, "", 1080, "", 80, "", 443, &selected[..1]);
+    assert_eq!((d.kind, d.host.as_str(), d.port), ("http", "selected-http", 7890));
+    let d = proxy_decide(true, "", 1080, "", 80, "", 443, &[]);
+    assert_eq!(d.kind, "none");
 }

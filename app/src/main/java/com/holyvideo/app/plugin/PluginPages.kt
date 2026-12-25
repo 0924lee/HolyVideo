@@ -51,14 +51,15 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import com.holyvideo.app.business.HostBusinessCaller
 
 data class PostBody(val text: String, val images: List<String>)
 
 object PluginPages {
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
-    fun page(text: String, fallbackPage: Int, albums: Boolean = false): CmsPage {
-        when (val result = HostBusinessNative.call("pluginPages.page", buildJsonObject {
+    fun page(text: String, fallbackPage: Int, albums: Boolean = false, caller: HostBusinessCaller = HostBusinessNative): CmsPage {
+        when (val result = caller.call("pluginPages.page", buildJsonObject {
             put("text", text)
             put("fallbackPage", fallbackPage)
             put("albums", albums)
@@ -76,8 +77,8 @@ object PluginPages {
     internal fun pageLegacy(text: String, fallbackPage: Int, albums: Boolean = false): CmsPage =
         listingLegacy(text, fallbackPage, albums, requireId = false, limit = 20)
 
-    fun works(text: String, fallbackPage: Int): CmsPage {
-        when (val result = HostBusinessNative.call("pluginPages.works", buildJsonObject {
+    fun works(text: String, fallbackPage: Int, caller: HostBusinessCaller = HostBusinessNative): CmsPage {
+        when (val result = caller.call("pluginPages.works", buildJsonObject {
             put("text", text)
             put("fallbackPage", fallbackPage)
         })) {
@@ -117,8 +118,8 @@ object PluginPages {
         return CmsPage(items, page, pageCount, total)
     }
 
-    fun detail(text: String, vodId: String): CmsDetail {
-        when (val result = HostBusinessNative.call("pluginPages.detail", buildJsonObject {
+    fun detail(text: String, vodId: String, caller: HostBusinessCaller = HostBusinessNative): CmsDetail {
+        when (val result = caller.call("pluginPages.detail", buildJsonObject {
             put("text", text)
             put("vodId", vodId)
         })) {
@@ -170,8 +171,8 @@ object PluginPages {
         )
     }
 
-    fun comments(text: String, episode: Int = 1): CmsCommentPage {
-        when (val result = HostBusinessNative.call("pluginPages.comments", buildJsonObject {
+    fun comments(text: String, episode: Int = 1, caller: HostBusinessCaller = HostBusinessNative): CmsCommentPage {
+        when (val result = caller.call("pluginPages.comments", buildJsonObject {
             put("text", text)
             put("episode", episode)
         })) {
@@ -271,8 +272,8 @@ object PluginPages {
 
     fun idArgs(id: String, quote: (String) -> String): String = """{"id":${idLiteral(id, quote)}}"""
 
-    fun segments(text: String): List<CmsEpisode> {
-        when (val result = HostBusinessNative.call("pluginPages.segments", buildJsonObject { put("text", text) })) {
+    fun segments(text: String, caller: HostBusinessCaller = HostBusinessNative): List<CmsEpisode> {
+        when (val result = caller.call("pluginPages.segments", buildJsonObject { put("text", text) })) {
             is HostBusinessResult.Success -> {
                 val mapped = result.strictMap("pluginPages.segments") { data ->
                     expectJsonArray(data, "pluginPages.segments").map(::toCmsEpisode)
@@ -312,8 +313,8 @@ object PluginPages {
      * Post segments become one line of episodes. A direct url is used only when no segment can be played.
      * An empty placeholder line is left in place when nothing here is playable.
      */
-    fun attachPlayback(detail: CmsDetail, postPayload: String, playbackPayload: String, origin: String): CmsDetail {
-        when (val result = HostBusinessNative.call("pluginPages.attachPlayback", buildJsonObject {
+    fun attachPlayback(detail: CmsDetail, postPayload: String, playbackPayload: String, origin: String, caller: HostBusinessCaller = HostBusinessNative): CmsDetail {
+        when (val result = caller.call("pluginPages.attachPlayback", buildJsonObject {
             put("detail", cmsDetailJson(detail))
             put("postPayload", postPayload)
             put("playbackPayload", playbackPayload)
@@ -355,8 +356,8 @@ object PluginPages {
         return if (kept.isNotEmpty()) detail.copy(lines = kept, lineIndex = 0) else detail
     }
 
-    fun body(html: String): PostBody {
-        when (val result = HostBusinessNative.call("pluginPages.body", buildJsonObject { put("html", html) })) {
+    fun body(html: String, caller: HostBusinessCaller = HostBusinessNative): PostBody {
+        when (val result = caller.call("pluginPages.body", buildJsonObject { put("html", html) })) {
             is HostBusinessResult.Success -> {
                 val mapped = result.strictMap("pluginPages.body") { toPostBody(it) }
                 if (mapped.isSuccess) return mapped.getOrThrow()
@@ -393,8 +394,8 @@ object PluginPages {
         return PostBody(plain, images.distinct())
     }
 
-    fun prose(blurb: String, body: String): String {
-        when (val result = HostBusinessNative.call("pluginPages.prose", buildJsonObject {
+    fun prose(blurb: String, body: String, caller: HostBusinessCaller = HostBusinessNative): String {
+        when (val result = caller.call("pluginPages.prose", buildJsonObject {
             put("blurb", blurb)
             put("body", body)
         })) {
@@ -425,8 +426,8 @@ object PluginPages {
         }
     }
 
-    fun playbackUrl(text: String): String {
-        when (val result = HostBusinessNative.call("pluginPages.playbackUrl", buildJsonObject { put("text", text) })) {
+    fun playbackUrl(text: String, caller: HostBusinessCaller = HostBusinessNative): String {
+        when (val result = caller.call("pluginPages.playbackUrl", buildJsonObject { put("text", text) })) {
             is HostBusinessResult.Success -> {
                 val mapped = result.strictMap("pluginPages.playbackUrl") {
                     expectStringValue(it, "pluginPages.playbackUrl")
@@ -448,8 +449,8 @@ object PluginPages {
         return main.ifBlank { hevc }
     }
 
-    fun runtimeCategories(text: String): List<CmsCategory> {
-        when (val result = HostBusinessNative.call("pluginPages.runtimeCategories", buildJsonObject { put("text", text) })) {
+    fun runtimeCategories(text: String, caller: HostBusinessCaller = HostBusinessNative): List<CmsCategory> {
+        when (val result = caller.call("pluginPages.runtimeCategories", buildJsonObject { put("text", text) })) {
             is HostBusinessResult.Success -> {
                 val mapped = result.strictMap("pluginPages.runtimeCategories") { data ->
                     expectJsonArray(data, "pluginPages.runtimeCategories").map(::toCmsCategory)
@@ -495,8 +496,8 @@ object PluginPages {
         return chips
     }
 
-    fun tags(text: String): List<String> {
-        when (val result = HostBusinessNative.call("pluginPages.tags", buildJsonObject { put("text", text) })) {
+    fun tags(text: String, caller: HostBusinessCaller = HostBusinessNative): List<String> {
+        when (val result = caller.call("pluginPages.tags", buildJsonObject { put("text", text) })) {
             is HostBusinessResult.Success -> {
                 val mapped = result.strictMap("pluginPages.tags") { data ->
                     expectStringList(data, "pluginPages.tags")
@@ -516,8 +517,8 @@ object PluginPages {
     }
 
     /** Hot search titles from searchHot / api_search_hot. Missing method payloads stay empty. */
-    fun searchHot(text: String): List<PluginHotSearch> {
-        when (val result = HostBusinessNative.call("pluginPages.searchHot", buildJsonObject { put("text", text) })) {
+    fun searchHot(text: String, caller: HostBusinessCaller = HostBusinessNative): List<PluginHotSearch> {
+        when (val result = caller.call("pluginPages.searchHot", buildJsonObject { put("text", text) })) {
             is HostBusinessResult.Success -> {
                 val mapped = result.strictMap("pluginPages.searchHot") { data ->
                     expectJsonArray(data, "pluginPages.searchHot").map(::toPluginHotSearch)
@@ -548,8 +549,8 @@ object PluginPages {
     }
 
     /** Author rows from fields the payload actually carries. Media rows are not renamed into people. */
-    fun authorDirectory(text: String): CmsAuthorDirectory {
-        when (val result = HostBusinessNative.call("pluginPages.authorDirectory", buildJsonObject { put("text", text) })) {
+    fun authorDirectory(text: String, caller: HostBusinessCaller = HostBusinessNative): CmsAuthorDirectory {
+        when (val result = caller.call("pluginPages.authorDirectory", buildJsonObject { put("text", text) })) {
             is HostBusinessResult.Success -> {
                 val mapped = result.strictMap("pluginPages.authorDirectory") { toCmsAuthorDirectory(it) }
                 if (mapped.isSuccess) return mapped.getOrThrow()
@@ -645,8 +646,8 @@ object PluginPages {
     }
 
     /** Grouped tag catalog. Heat and totals stay hidden unless the payload has them. */
-    fun tagDirectory(text: String): CmsTagDirectory {
-        when (val result = HostBusinessNative.call("pluginPages.tagDirectory", buildJsonObject { put("text", text) })) {
+    fun tagDirectory(text: String, caller: HostBusinessCaller = HostBusinessNative): CmsTagDirectory {
+        when (val result = caller.call("pluginPages.tagDirectory", buildJsonObject { put("text", text) })) {
             is HostBusinessResult.Success -> {
                 val mapped = result.strictMap("pluginPages.tagDirectory") { toCmsTagDirectory(it) }
                 if (mapped.isSuccess) return mapped.getOrThrow()
@@ -689,8 +690,8 @@ object PluginPages {
         )
     }
 
-    fun related(text: String): List<CmsItem> {
-        when (val result = HostBusinessNative.call("pluginPages.related", buildJsonObject { put("text", text) })) {
+    fun related(text: String, caller: HostBusinessCaller = HostBusinessNative): List<CmsItem> {
+        when (val result = caller.call("pluginPages.related", buildJsonObject { put("text", text) })) {
             is HostBusinessResult.Success -> {
                 val mapped = result.strictMap("pluginPages.related") { data ->
                     expectJsonArray(data, "pluginPages.related").map(::toCmsItem)
@@ -708,8 +709,8 @@ object PluginPages {
         return array(root, "items", "related").mapNotNull { element -> (element as? JsonObject)?.let(::item) }
     }
 
-    fun mirrors(text: String): List<Pair<String, String>> {
-        when (val result = HostBusinessNative.call("pluginPages.mirrors", buildJsonObject { put("text", text) })) {
+    fun mirrors(text: String, caller: HostBusinessCaller = HostBusinessNative): List<Pair<String, String>> {
+        when (val result = caller.call("pluginPages.mirrors", buildJsonObject { put("text", text) })) {
             is HostBusinessResult.Success -> {
                 val mapped = result.strictMap("pluginPages.mirrors") { data ->
                     expectJsonArray(data, "pluginPages.mirrors").mapIndexed { index, entry ->
@@ -883,8 +884,8 @@ object PluginPages {
         return primitive.booleanOrNull == true || primitive.contentOrNull == "true" || primitive.intOrNull == 1
     }
 
-    fun withCovers(page: CmsPage, origin: String): CmsPage {
-        when (val result = HostBusinessNative.call("pluginPages.withCoversPage", buildJsonObject {
+    fun withCovers(page: CmsPage, origin: String, caller: HostBusinessCaller = HostBusinessNative): CmsPage {
+        when (val result = caller.call("pluginPages.withCoversPage", buildJsonObject {
             put("page", cmsPageJson(page))
             put("origin", origin)
         })) {
@@ -902,8 +903,8 @@ object PluginPages {
         return page.copy(items = page.items.map { withCover(it, origin) })
     }
 
-    fun withCovers(detail: CmsDetail, origin: String): CmsDetail {
-        when (val result = HostBusinessNative.call("pluginPages.withCoversDetail", buildJsonObject {
+    fun withCovers(detail: CmsDetail, origin: String, caller: HostBusinessCaller = HostBusinessNative): CmsDetail {
+        when (val result = caller.call("pluginPages.withCoversDetail", buildJsonObject {
             put("detail", cmsDetailJson(detail))
             put("origin", origin)
         })) {
@@ -926,8 +927,8 @@ object PluginPages {
         )
     }
 
-    fun withCovers(items: List<CmsItem>, origin: String): List<CmsItem> {
-        when (val result = HostBusinessNative.call("pluginPages.withCoversItems", buildJsonObject {
+    fun withCovers(items: List<CmsItem>, origin: String, caller: HostBusinessCaller = HostBusinessNative): List<CmsItem> {
+        when (val result = caller.call("pluginPages.withCoversItems", buildJsonObject {
             put("items", buildJsonArray { items.forEach { add(cmsItemJson(it)) } })
             put("origin", origin)
         })) {

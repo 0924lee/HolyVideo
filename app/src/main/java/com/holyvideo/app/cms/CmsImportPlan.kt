@@ -15,6 +15,7 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import java.security.MessageDigest
+import com.holyvideo.app.business.HostBusinessCaller
 
 data class CmsCardSeed(
     val id: String,
@@ -40,8 +41,8 @@ sealed class CmsWrite {
  * Cards that are missing from the new list stay.
  */
 object CmsImportPlan {
-    fun plan(existing: List<CmsCardSeed>, sites: List<SubscriptionSite>, takenIds: Set<String>): List<CmsWrite> {
-        when (val result = HostBusinessNative.call("cmsImport.plan", buildJsonObject {
+    fun plan(existing: List<CmsCardSeed>, sites: List<SubscriptionSite>, takenIds: Set<String>, caller: HostBusinessCaller = HostBusinessNative): List<CmsWrite> {
+        when (val result = caller.call("cmsImport.plan", buildJsonObject {
             put("existing", buildJsonArray { existing.forEach { add(cmsCardSeedJson(it)) } })
             put("sites", buildJsonArray { sites.forEach { add(subscriptionSiteJson(it)) } })
             put("takenIds", buildJsonArray { takenIds.forEach { add(JsonPrimitive(it)) } })
@@ -77,8 +78,8 @@ object CmsImportPlan {
         }
     }
 
-    fun missing(existing: List<CmsCardSeed>, listedApis: Set<String>): List<CmsCardSeed> {
-        when (val result = HostBusinessNative.call("cmsImport.missing", buildJsonObject {
+    fun missing(existing: List<CmsCardSeed>, listedApis: Set<String>, caller: HostBusinessCaller = HostBusinessNative): List<CmsCardSeed> {
+        when (val result = caller.call("cmsImport.missing", buildJsonObject {
             put("existing", buildJsonArray { existing.forEach { add(cmsCardSeedJson(it)) } })
             put("listedApis", buildJsonArray { listedApis.forEach { add(JsonPrimitive(it)) } })
         })) {
@@ -98,8 +99,8 @@ object CmsImportPlan {
         return existing.filter { it.api.isNotBlank() && it.api !in listedApis }
     }
 
-    fun newId(host: String, api: String, taken: MutableSet<String>): String {
-        when (val result = HostBusinessNative.call("cmsImport.newId", buildJsonObject {
+    fun newId(host: String, api: String, taken: MutableSet<String>, caller: HostBusinessCaller = HostBusinessNative): String {
+        when (val result = caller.call("cmsImport.newId", buildJsonObject {
             put("host", host)
             put("api", api)
             put("taken", buildJsonArray { taken.forEach { add(JsonPrimitive(it)) } })
@@ -141,8 +142,8 @@ object CmsImportPlan {
         return id
     }
 
-    fun shortHash(api: String): String {
-        when (val result = HostBusinessNative.call("cmsImport.shortHash", buildJsonObject { put("api", api) })) {
+    fun shortHash(api: String, caller: HostBusinessCaller = HostBusinessNative): String {
+        when (val result = caller.call("cmsImport.shortHash", buildJsonObject { put("api", api) })) {
             is HostBusinessResult.Success -> {
                 val mapped = result.strictMap("cmsImport.shortHash") { data ->
                     val hash = expectStringValue(data, "cmsImport.shortHash")

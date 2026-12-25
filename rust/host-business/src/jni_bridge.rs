@@ -4,6 +4,7 @@ use crate::catalog_models::{ClipBuild, FeedClip, ParsedFile, PostRecord, SourceD
 use crate::catalog_parsers;
 use crate::catalog_source;
 use crate::cms_directory;
+use crate::cms_urls;
 use crate::cms_hls;
 use crate::cms_import;
 use crate::cms_strategy;
@@ -745,6 +746,61 @@ fn dispatch(op: &str, payload: &Value) -> BizResult<Value> {
             );
             Ok(Value::Object(map))
         }
+        "cmsProxy.decide" => {
+            let mut selected: Vec<(String, bool, String, i32)> = Vec::new();
+            if let Some(items) = payload.get("selected").and_then(Value::as_array) {
+                for item in items {
+                    let kind = item.get("type").and_then(Value::as_str).unwrap_or("").to_string();
+                    let has_address = item.get("hasAddress").and_then(Value::as_bool).unwrap_or(false);
+                    let host = item.get("host").and_then(Value::as_str).unwrap_or("").to_string();
+                    let port = item.get("port").and_then(Value::as_i64).unwrap_or(0) as i32;
+                    selected.push((kind, has_address, host, port));
+                }
+            }
+            let decision = orchestration::proxy_decide(
+                payload_bool(payload, "https"),
+                payload_str(payload, "socksHost"),
+                payload.get("socksPort").and_then(Value::as_i64).unwrap_or(1080) as i32,
+                payload_str(payload, "httpHost"),
+                payload.get("httpPort").and_then(Value::as_i64).unwrap_or(80) as i32,
+                payload_str(payload, "httpsHost"),
+                payload.get("httpsPort").and_then(Value::as_i64).unwrap_or(443) as i32,
+                &selected,
+            );
+            let mut map = Map::new();
+            map.insert("kind".into(), Value::String(decision.kind.into()));
+            map.insert("host".into(), Value::String(decision.host));
+            map.insert("port".into(), Value::from(decision.port));
+            Ok(Value::Object(map))
+        }
+        "cmsUrls.host" => Ok(Value::String(cms_urls::cms_host(payload_str(payload, "raw")))),
+        "cmsUrls.origin" => Ok(Value::String(cms_urls::cms_origin(payload_str(payload, "api")))),
+        "cmsUrls.resolveCover" => Ok(Value::String(cms_urls::cms_resolve_cover(
+            payload_str(payload, "api"),
+            payload_str(payload, "raw"),
+        ))),
+        "cmsUrls.blockedHost" => Ok(Value::Bool(cms_urls::blocked_host(payload_str(payload, "host")))),
+        "cmsUrls.classifyApi" => {
+            let mut map = Map::new();
+            match cms_urls::classify_api(payload_str(payload, "raw")) {
+                cms_urls::ApiClass::Https(canonical) => {
+                    map.insert("kind".into(), Value::String("https".into()));
+                    map.insert("canonical".into(), Value::String(canonical));
+                }
+                cms_urls::ApiClass::Http(canonical) => {
+                    map.insert("kind".into(), Value::String("http".into()));
+                    map.insert("canonical".into(), Value::String(canonical));
+                }
+                cms_urls::ApiClass::Rejected(reason) => {
+                    map.insert("kind".into(), Value::String("rejected".into()));
+                    map.insert("reason".into(), Value::String(reason));
+                }
+            }
+            Ok(Value::Object(map))
+        }
+        "cmsUrls.normalizeListUrl" => Ok(Value::String(cms_urls::normalize_list_url(payload_str(
+            payload, "raw",
+        ))?)),
         "telegram.document" => orchestration::telegram_document_payload(payload),
         "telegram.coverMediaKey" => orchestration::telegram_cover_media_key_payload(payload),
         "telegram.refreshTarget" => Ok(Value::String(orchestration::telegram_refresh_target(
