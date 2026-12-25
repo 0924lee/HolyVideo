@@ -104,7 +104,7 @@ internal object CmsPlayPreheat {
                 }
                 if (mapped.isSuccess) {
                     mapped.getOrNull()?.let {
-                        CmsPlayCacheKey.rememberEpisode(url, it.catalogId, it.vodId, it.lineIndex, it.episodeIndex)
+                        CmsPlayCacheKey.rememberEpisode(url, it.catalogId, it.vodId, it.lineIndex, it.episodeIndex, caller = caller)
                     }
                     return
                 }

@@ -138,20 +138,29 @@ pub fn kotlin_int_or_null(text: &str) -> Option<i32> {
 }
 
 pub fn kotlin_double_or_null(text: &str) -> Option<f64> {
-    if text.is_empty() {
+    let trimmed = text.trim_matches(|c: char| c <= '\u{20}');
+    if trimmed.is_empty() {
         return None;
     }
-    // Kotlin uses java.lang.Double.parseDouble semantics; Rust's f64 parser
-    // accepts standard decimal/scientific forms and infinity/nan spellings.
-    let trimmed = text;
-    if trimmed.eq_ignore_ascii_case("nan") {
+    // Match java.lang.Double.parseDouble semantics: exact-case NaN/Infinity
+    // (with optional leading sign), reject Rust-only "inf"/"nan" spellings.
+    let unsigned = trimmed
+        .strip_prefix('+')
+        .or_else(|| trimmed.strip_prefix('-'))
+        .unwrap_or(trimmed);
+    if unsigned == "NaN" {
         return Some(f64::NAN);
     }
-    if trimmed.eq_ignore_ascii_case("infinity") || trimmed == "+Infinity" {
-        return Some(f64::INFINITY);
+    if unsigned == "Infinity" {
+        return Some(if trimmed.starts_with('-') {
+            f64::NEG_INFINITY
+        } else {
+            f64::INFINITY
+        });
     }
-    if trimmed == "-Infinity" {
-        return Some(f64::NEG_INFINITY);
+    let lower = unsigned.to_ascii_lowercase();
+    if lower.starts_with("inf") || lower.starts_with("nan") {
+        return None;
     }
     trimmed.parse::<f64>().ok()
 }
@@ -171,17 +180,7 @@ pub fn truth(obj: &JMap, key: &str) -> bool {
 }
 
 pub fn flag(obj: Option<&JMap>, key: &str) -> bool {
-    let Some(value) = obj.and_then(|m| m.get(key)) else { return false };
-    if value.is_object() || value.is_array() {
-        return false;
-    }
-    if json_bool_or_null(Some(value)) == Some(true) {
-        return true;
-    }
-    if content_or_null(Some(value)).as_deref() == Some("true") {
-        return true;
-    }
-    json_int_or_null(Some(value)) == Some(1)
+    obj.map(|m| truth(m, key)).unwrap_or(false)
 }
 
 pub fn utf16_len(s: &str) -> usize {

@@ -107,6 +107,7 @@ object SourceVariants {
         .thenBy { it.url }
 
     fun cleanLabel(raw: String, caller: HostBusinessCaller = HostBusinessNative): String {
+        if (caller === HostBusinessNative) return cleanLabelLegacy(raw)
         when (val result = caller.call("sourceVariants.cleanLabel", buildJsonObject { put("raw", raw) })) {
             is HostBusinessResult.Success -> {
                 val mapped = result.strictMap("sourceVariants.cleanLabel") {
@@ -135,6 +136,7 @@ object SourceVariants {
         height: Int,
         bitRate: Int, caller: HostBusinessCaller = HostBusinessNative
     ): List<SourceVariant> {
+        if (caller === HostBusinessNative) return normalizeLegacy(raw, bestUrl, width, height, bitRate)
         when (val result = caller.call("sourceVariants.normalize", buildJsonObject {
             put("raw", buildJsonArray { raw.forEach { add(variantJson(it)) } })
             put("bestUrl", bestUrl)
@@ -193,6 +195,7 @@ object SourceVariants {
         tier: QualityTier,
         caller: HostBusinessCaller = HostBusinessNative,
     ): SourceVariant? {
+        if (caller === HostBusinessNative) return selectLegacy(variants, tier)
         when (val result = callChoice("sourceVariants.select", variants, tier, caller)) {
             is HostBusinessResult.Success -> {
                 val mapped = result.strictMap("sourceVariants.select") { toSourceVariantOrNull(it) }
@@ -227,6 +230,7 @@ object SourceVariants {
         tier: QualityTier,
         caller: HostBusinessCaller = HostBusinessNative,
     ): SourceVariant? {
+        if (caller === HostBusinessNative) return chooseLegacy(variants, tier)
         when (val result = callChoice("sourceVariants.choose", variants, tier, caller)) {
             is HostBusinessResult.Success -> {
                 val mapped = result.strictMap("sourceVariants.choose") { toSourceVariantOrNull(it) }
@@ -248,7 +252,7 @@ object SourceVariants {
             val sized = ranked.filter { it.shortSide > 0 }
             val pool = if (sized.isEmpty()) ranked else sized
             return pool.minWith(
-                compareBy<SourceVariant> { abs(it.shortSide - tier.value) }
+                compareBy<SourceVariant> { abs(it.shortSide.toLong() - tier.value.toLong()) }
                     .thenByDescending { it.pixelCount }
                     .thenByDescending { it.bitRate },
             )
@@ -257,7 +261,7 @@ object SourceVariants {
             val rated = ranked.filter { it.bitRate > 0 }
             val pool = if (rated.isEmpty()) ranked else rated
             return pool.minWith(
-                compareBy<SourceVariant> { abs(it.bitRate - tier.value) }
+                compareBy<SourceVariant> { abs(it.bitRate.toLong() - tier.value.toLong()) }
                     .thenByDescending { it.pixelCount },
             )
         }
@@ -277,6 +281,7 @@ object SourceVariants {
     }
 
     fun encode(variants: List<SourceVariant>, caller: HostBusinessCaller = HostBusinessNative): String {
+        if (caller === HostBusinessNative) return encodeLegacy(variants)
         when (val result = caller.call("sourceVariants.encode", buildJsonObject {
             put("variants", buildJsonArray { variants.forEach { add(variantJson(it)) } })
         })) {
@@ -310,6 +315,7 @@ object SourceVariants {
     }
 
     fun decode(raw: String?, caller: HostBusinessCaller = HostBusinessNative): List<SourceVariant> {
+        if (caller === HostBusinessNative) return decodeLegacy(raw)
         when (val result = caller.call("sourceVariants.decode", buildJsonObject {
             if (raw == null) put("raw", JsonNull) else put("raw", raw)
         })) {

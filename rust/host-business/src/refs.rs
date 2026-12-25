@@ -141,8 +141,8 @@ pub fn telegram_parse_media_key(raw: &str) -> Option<(i64, i64)> {
     if parts.len() != 2 {
         return None;
     }
-    let chat = parts[0].trim().parse::<i64>().ok()?;
-    let message = parts[1].trim().parse::<i64>().ok()?;
+    let chat = parts[0].parse::<i64>().ok()?;
+    let message = parts[1].parse::<i64>().ok()?;
     if message <= 0 {
         return None;
     }
@@ -155,9 +155,9 @@ pub fn telegram_watch(username: &str, chat_id: i64, message_id: i64) -> String {
         return format!("https://t.me/{}/{}", name, message_id);
     }
     let internal = if chat_id <= -1_000_000_000_000 {
-        (-chat_id - 1_000_000_000_000).to_string()
+        (chat_id.unsigned_abs() - 1_000_000_000_000).to_string()
     } else if chat_id < 0 {
-        (-chat_id).to_string()
+        chat_id.unsigned_abs().to_string()
     } else {
         chat_id.to_string()
     };

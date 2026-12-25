@@ -206,16 +206,34 @@ val buildCmsTls = tasks.register<Exec>("buildCmsTls") {
 
 val buildHostBusiness = tasks.register<Exec>("buildHostBusiness") {
     val script = rootProject.layout.projectDirectory.file("rust/host-business/build-android.sh")
+    val sdkDir = androidComponents.sdkComponents.sdkDirectory
+    val ndkDir = androidComponents.sdkComponents.ndkDirectory
     commandLine("bash", script.asFile.absolutePath, "android")
     workingDir(rootProject.layout.projectDirectory)
-    environment("ANDROID_HOME", System.getenv("ANDROID_HOME") ?: "/workspace/android-sdk")
-    environment("ANDROID_SDK_ROOT", System.getenv("ANDROID_SDK_ROOT") ?: System.getenv("ANDROID_HOME") ?: "/workspace/android-sdk")
+    environment("ANDROID_HOME", System.getenv("ANDROID_HOME") ?: sdkDir.get().asFile.absolutePath)
+    environment("ANDROID_SDK_ROOT", System.getenv("ANDROID_SDK_ROOT") ?: System.getenv("ANDROID_HOME") ?: sdkDir.get().asFile.absolutePath)
+    environment("ANDROID_NDK_HOME", System.getenv("ANDROID_NDK_HOME") ?: ndkDir.get().asFile.absolutePath)
     inputs.file(script)
     inputs.dir(rootProject.layout.projectDirectory.dir("rust/host-business/src"))
     inputs.file(rootProject.layout.projectDirectory.file("rust/host-business/Cargo.toml"))
     inputs.file(rootProject.layout.projectDirectory.file("rust/host-business/Cargo.lock"))
     inputs.file(rootProject.layout.projectDirectory.file("rust/host-business/rust-toolchain.toml"))
     outputs.dir(layout.buildDirectory.dir("host-business/jniLibs"))
+}
+
+val hostOsName = System.getProperty("os.name").orEmpty().lowercase()
+val hostOsArch = System.getProperty("os.arch").orEmpty().lowercase()
+val hostBusinessDirName = when {
+    hostOsName.contains("mac") && (hostOsArch.contains("aarch64") || hostOsArch.contains("arm64")) -> "darwin-arm64"
+    hostOsName.contains("mac") -> "darwin-x86_64"
+    hostOsName.contains("win") -> "windows-x86_64"
+    hostOsArch.contains("aarch64") || hostOsArch.contains("arm64") -> "linux-arm64"
+    else -> "linux-x86_64"
+}
+val hostBusinessLibName = when {
+    hostOsName.contains("mac") -> "libhost_business.dylib"
+    hostOsName.contains("win") -> "host_business.dll"
+    else -> "libhost_business.so"
 }
 
 val buildHostBusinessHost = tasks.register<Exec>("buildHostBusinessHost") {
@@ -227,7 +245,7 @@ val buildHostBusinessHost = tasks.register<Exec>("buildHostBusinessHost") {
     inputs.file(rootProject.layout.projectDirectory.file("rust/host-business/Cargo.toml"))
     inputs.file(rootProject.layout.projectDirectory.file("rust/host-business/Cargo.lock"))
     inputs.file(rootProject.layout.projectDirectory.file("rust/host-business/rust-toolchain.toml"))
-    outputs.dir(layout.buildDirectory.dir("host-business/linux-x86_64"))
+    outputs.dir(layout.buildDirectory.dir("host-business/$hostBusinessDirName"))
 }
 
 val buildQuickJs = tasks.register<Exec>("buildQuickJs") {
@@ -283,7 +301,7 @@ tasks.configureEach {
 
 tasks.withType<Test>().configureEach {
     dependsOn(buildHostBusinessHost)
-    val hostLib = layout.buildDirectory.file("host-business/linux-x86_64/libhost_business.so").get().asFile.absolutePath
+    val hostLib = layout.buildDirectory.file("host-business/$hostBusinessDirName/$hostBusinessLibName").get().asFile.absolutePath
     systemProperty("hv.business.path", hostLib)
     val round = providers.gradleProperty("hvTestRound").orElse("0").get()
     inputs.property("hvTestRound", round)

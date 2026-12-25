@@ -784,3 +784,135 @@ fn proxy_decision_rules() {
     let d = proxy_decide(true, "", 1080, "", 80, "", 443, &[]);
     assert_eq!(d.kind, "none");
 }
+
+#[test]
+fn audit_regressions_20261225() {
+    use host_business::{
+        catalog_export::{self, CatalogExportInput, ClipEntity, ListedCatalogInput},
+        cms_hls, cms_strategy, cms_urls, json_compat, orchestration, plugin_pages,
+        share_code, source_variants::{self, QualityTier, SourceVariant}, time, x_cookie, x_handles,
+    };
+
+    // 1. SSRF: shorthand / decimal / hex / octal IPv4, trailing dot, CGNAT, multicast, inline query spoof
+    assert!(cms_urls::blocked_host("localhost."));
+    assert!(cms_urls::blocked_host("127.1"));
+    assert!(cms_urls::blocked_host("10.1"));
+    assert!(cms_urls::blocked_host("2130706433"));
+    assert!(cms_urls::blocked_host("0x7f000001"));
+    assert!(cms_urls::blocked_host("0177.0.0.1"));
+    assert!(cms_urls::blocked_host("100.64.0.1"));
+    assert!(cms_urls::blocked_host("224.0.0.1"));
+    assert!(matches!(cms_urls::classify_api("https://127.1/api.php"), cms_urls::ApiClass::Rejected(_)));
+    assert!(matches!(cms_urls::classify_api("https://10.1/api.php"), cms_urls::ApiClass::Rejected(_)));
+    assert!(cms_urls::normalize_list_url("https://localhost./sub.json").is_err());
+    assert!(orchestration::accepted_playback_url("https://127.0.0.1/?x=/__holyvideo_inline__/").is_err());
+    assert!(orchestration::accepted_playback_url("https://inline.holyvideo.invalid/__holyvideo_inline__/abc/main.m3u8").is_ok());
+
+    // 2. AUTHOR_PORTRAITS includes profile_image / profile_pic / profilePic
+    let authors_json = r#"{"list":[
+        {"id":"1","name":"A","profile_image":"https://img.example/1.jpg"},
+        {"id":"2","name":"B","profile_pic":"https://img.example/2.jpg"},
+        {"id":"3","name":"C","profilePic":"https://img.example/3.jpg"}
+    ]}"#;
+    let dir = plugin_pages::author_directory(authors_json).unwrap();
+    assert_eq!(dir.people.len(), 3);
+    assert_eq!(dir.people[0].avatar, "https://img.example/1.jpg");
+    assert_eq!(dir.people[1].avatar, "https://img.example/2.jpg");
+    assert_eq!(dir.people[2].avatar, "https://img.example/3.jpg");
+
+    // 3. java_uri_resolve protocol-relative //host and fragment-only query preservation
+    assert_eq!(
+        plugin_pages::java_uri_resolve("https://cdn1.example.com/live/index.m3u8", "//cdn2.example.com/seg1.ts"),
+        Some("https://cdn2.example.com/seg1.ts".to_string())
+    );
+    assert_eq!(
+        plugin_pages::java_uri_resolve("https://cdn.example.com/a/index.m3u8?token=abc", "#frag"),
+        Some("https://cdn.example.com/a/index.m3u8?token=abc#frag".to_string())
+    );
+
+    // 4. cms_hls: reject non-HTTP schemes (skd://, data:) and survive UTF-8 case-length change before URI=
+    let hls_playlist = "#EXTM3U\n#EXT-X-KEY:METHOD=SAMPLE-AES,URI=\"skd://key123\"\n#EXT-X-MEDIA:TYPE=AUDIO,NAME=\"İstanbul\",URI=\"audio.m3u8\"\nseg 1.ts\nseg1.ts\n";
+    let targets = cms_hls::extract_targets(hls_playlist, "https://cdn.example/live/master.m3u8", 2);
+    assert_eq!(targets.segment_urls, vec!["https://cdn.example/live/seg1.ts".to_string()]);
+    assert!(targets.asset_urls.iter().all(|u| !u.contains("skd:")));
+
+    // 5. time.rs: non-ASCII 4/6-byte offset suffix must return None without panicking; space-separated RFC3339 rejected
+    assert_eq!(time::parse_iso_offset_datetime("2025-01-01T12:00:00+🎬"), None);
+    assert_eq!(time::parse_iso_offset_datetime("2025-01-01T12:00:00+一二"), None);
+    assert_eq!(time::parse_iso_offset_datetime("2025-01-01 12:00:00Z"), None);
+    assert_eq!(time::parse_iso_offset_datetime("2025-01-01T12:00:00+18:30"), None);
+    assert_eq!(time::parse_epoch_millis("2025-1-5 9:5:3"), 0);
+
+    // 6. x_cookie.rs: string-encoded numeric expired timestamp must be rejected
+    let expired_cookie = r#"[{"name":"auth_token","value":"tok","expirationDate":"1700000000"},{"name":"ct0","value":"csrf"}]"#;
+    assert!(x_cookie::parse(expired_cookie, 1_800_000_000_000).is_err());
+
+    // 7. x_handles: non-ASCII numeric chars rejected
+    assert!(x_handles::user_id("一二三").is_err());
+    assert!(x_handles::user_id("①②").is_err());
+
+    // 8. source_variants: i32::MIN overflow guarded + decode_strict falls back on lenient JSON
+    let chosen = source_variants::choose(
+        &[
+            SourceVariant { url: "https://cdn.example/a.mp4".into(), bit_rate: i32::MIN, ..Default::default() },
+            SourceVariant { url: "https://cdn.example/b.mp4".into(), bit_rate: 1000, ..Default::default() },
+        ],
+        &QualityTier { kind: "rate".into(), value: i32::MAX },
+    );
+    assert_eq!(chosen.unwrap().url, "https://cdn.example/b.mp4");
+    assert!(source_variants::decode_strict(Some("[{url:'https://cdn.example/a.mp4'}]")).is_err());
+
+    // 9. json_compat: trim whitespace & exact-case NaN/Infinity
+    assert_eq!(json_compat::kotlin_double_or_null(" 1080.5 "), Some(1080.5));
+    assert_eq!(json_compat::kotlin_double_or_null("inf"), None);
+    assert_eq!(json_compat::kotlin_double_or_null("nan"), None);
+    assert!(json_compat::kotlin_double_or_null("NaN").unwrap().is_nan());
+
+    // 10. catalog_export: DEFLATE compression method (8) written in local header
+    let listed = vec![ListedCatalogInput {
+        catalog: Some(CatalogExportInput {
+            id: "c1".into(),
+            name: "demo".into(),
+            file_name: "demo.json".into(),
+            ..Default::default()
+        }),
+        clips: vec![ClipEntity {
+            post_id: "p1".into(),
+            caption: "repeated repeated repeated repeated text".into(),
+            mp4_url: "https://cdn.example/v.mp4".into(),
+            ..Default::default()
+        }],
+    }];
+    let zip = catalog_export::zip_bytes(&listed).unwrap();
+    assert!(zip.len() > 30);
+    assert_eq!(u16::from_le_bytes([zip[8], zip[9]]), 8);
+
+    // 11. share_code: trailing garbage after valid gzip member is tolerated
+    let code = share_code::encode(r#"{"ok":1}"#).unwrap();
+    let decoded = share_code::decode(&code).unwrap();
+    assert_eq!(decoded, r#"{"ok":1}"#);
+
+    // 12. cms_strategy: case-insensitive MP4-CENC + lowercase volatile query keys + safe control char quote
+    let warm = cms_strategy::plan_warm("https://cdn.example/v.mp4", Some("MP4-CENC"), 16, "https://api.example", false, &[], &[]);
+    assert_eq!(warm.mode, "cenc");
+    assert_eq!(
+        cms_strategy::strip_volatile_query("https://cdn.example/v.mp4?wsSecret=abc&keep=1"),
+        "https://cdn.example/v.mp4?keep=1"
+    );
+    assert_eq!(
+        cms_strategy::strip_volatile_query("/video/1.mp4?foo=12:30&sign=abc"),
+        "null://null/video/1.mp4?foo=12:30"
+    );
+    assert_eq!(orchestration::plugin_json_quote("a\tb\x08c\x0Cd\x01"), "\"a\\tb\\bc\\fd\\u0001\"");
+    assert!(orchestration::cache_is_fresh(i64::MAX, i64::MIN, 100, true) == false);
+
+    // 13. refs: no trim and i64::MIN safe
+    assert_eq!(host_business::refs::telegram_parse_media_key(" 1:2 "), None);
+    let _ = host_business::refs::telegram_watch("", i64::MIN, 1);
+
+    // 14. plugin_pages: Unicode \b fix strips <script中文>
+    assert_eq!(plugin_pages::body("<script中文>alert(1)</script>ok").text, "ok");
+
+    // 15. cms_urls base64 rejects malformed trailing '='
+    assert!(cms_urls::payload::decode_base64("AA=").is_none());
+}

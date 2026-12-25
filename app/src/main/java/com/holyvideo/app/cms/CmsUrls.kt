@@ -22,6 +22,7 @@ object CmsUrls {
     private val ipv4 = Regex("""\d{1,3}(?:\.\d{1,3}){3}""")
 
     fun host(raw: String, caller: HostBusinessCaller = HostBusinessNative): String {
+        if (caller === HostBusinessNative) return hostLegacy(raw)
         when (val result = caller.call("cmsUrls.host", buildJsonObject { put("raw", raw) })) {
             is HostBusinessResult.Success -> {
                 val mapped = result.strictMap("cmsUrls.host") { expectStringValue(it, "cmsUrls.host") }
@@ -48,6 +49,7 @@ object CmsUrls {
     }
 
     fun origin(api: String, caller: HostBusinessCaller = HostBusinessNative): String {
+        if (caller === HostBusinessNative) return originLegacy(api)
         when (val result = caller.call("cmsUrls.origin", buildJsonObject { put("api", api) })) {
             is HostBusinessResult.Success -> {
                 val mapped = result.strictMap("cmsUrls.origin") { expectStringValue(it, "cmsUrls.origin") }
@@ -69,6 +71,7 @@ object CmsUrls {
     }
 
     fun resolveCover(api: String, raw: String, caller: HostBusinessCaller = HostBusinessNative): String {
+        if (caller === HostBusinessNative) return resolveCoverLegacy(api, raw)
         when (val result = caller.call("cmsUrls.resolveCover", buildJsonObject {
             put("api", api)
             put("raw", raw)
@@ -97,6 +100,7 @@ object CmsUrls {
     }
 
     fun blockedHost(host: String, caller: HostBusinessCaller = HostBusinessNative): Boolean {
+        if (caller === HostBusinessNative) return blockedHostLegacy(host)
         when (val result = caller.call("cmsUrls.blockedHost", buildJsonObject { put("host", host) })) {
             is HostBusinessResult.Success -> {
                 val mapped = result.strictMap("cmsUrls.blockedHost") {
@@ -111,24 +115,51 @@ object CmsUrls {
     }
 
     internal fun blockedHostLegacy(host: String): Boolean {
-        val bare = host.trim().lowercase().removePrefix("[").removeSuffix("]")
+        val trimmed = host.trim().lowercase()
+        val unbracketed = if (trimmed.startsWith("[") && trimmed.endsWith("]") && trimmed.length >= 2) {
+            trimmed.substring(1, trimmed.length - 1)
+        } else {
+            trimmed.removePrefix("[").removeSuffix("]")
+        }
+        val bare = unbracketed.trimEnd('.')
         if (bare.isBlank()) return true
         if (bare == "localhost" || bare.endsWith(".localhost") || bare.endsWith(".local")) return true
         val literal = when {
             ipv4.matches(bare) -> bare
             bare.contains(":") -> bare
+            isNonCanonicalIpv4Literal(bare) -> return true
             else -> return false
         }
         val address = runCatching { InetAddress.getByName(literal) }.getOrNull() ?: return true
-        if (address.isAnyLocalAddress || address.isLoopbackAddress || address.isLinkLocalAddress || address.isSiteLocalAddress) {
+        if (address.isAnyLocalAddress || address.isLoopbackAddress || address.isLinkLocalAddress ||
+            address.isSiteLocalAddress || address.isMulticastAddress
+        ) {
             return true
         }
         val bytes = address.address
-        if (bytes.size == 16) {
+        if (bytes.size == 4) {
+            val first = bytes[0].toInt() and 0xff
+            val second = bytes[1].toInt() and 0xff
+            if (first == 0 || first >= 224 || (first == 100 && second in 64..127)) return true
+        } else if (bytes.size == 16) {
             val first = bytes[0].toInt() and 0xff
             if (first == 0xfc || first == 0xfd) return true
         }
         return false
+    }
+
+    private fun isNonCanonicalIpv4Literal(host: String): Boolean {
+        val labels = host.split('.')
+        if (labels.isEmpty() || labels.size > 4) return false
+        return labels.all { label ->
+            if (label.isEmpty()) return@all false
+            if (label.startsWith("0x")) {
+                val hex = label.removePrefix("0x")
+                hex.isNotEmpty() && hex.all { it in '0'..'9' || it in 'a'..'f' }
+            } else {
+                label.all { it in '0'..'9' }
+            }
+        }
     }
 
     /**
@@ -136,6 +167,7 @@ object CmsUrls {
      * HTTP is skipped. Private, loopback and user-info addresses are rejected.
      */
     fun classifyApi(raw: String, caller: HostBusinessCaller = HostBusinessNative): ApiClass {
+        if (caller === HostBusinessNative) return classifyApiLegacy(raw)
         when (val result = caller.call("cmsUrls.classifyApi", buildJsonObject { put("raw", raw) })) {
             is HostBusinessResult.Success -> {
                 val mapped = result.strictMap("cmsUrls.classifyApi") { data ->
@@ -175,6 +207,7 @@ object CmsUrls {
      * A missing scheme becomes https. HTTP is refused, not rewritten.
      */
     fun normalizeListUrl(raw: String, caller: HostBusinessCaller = HostBusinessNative): String {
+        if (caller === HostBusinessNative) return normalizeListUrlLegacy(raw)
         when (val result = caller.call("cmsUrls.normalizeListUrl", buildJsonObject { put("raw", raw) })) {
             is HostBusinessResult.Success -> {
                 val mapped = result.strictMap("cmsUrls.normalizeListUrl") { data ->

@@ -32,7 +32,7 @@ data class ListedCatalog(
 
 object CatalogExport {
     fun zip(listed: List<ListedCatalog>, caller: HostBusinessCaller = HostBusinessNative): ByteArray {
-        when (val result = caller.call("catalogExport.zip", buildJsonObject {
+        val payload = buildJsonObject {
             put("listed", buildJsonArray {
                 listed.forEach { item ->
                     add(buildJsonObject {
@@ -41,7 +41,12 @@ object CatalogExport {
                     })
                 }
             })
-        })) {
+        }
+        if (caller === HostBusinessNative) {
+            HostBusinessNative.exportCatalogZip(payload)?.let { return it }
+            return zipLegacy(listed)
+        }
+        when (val result = caller.call("catalogExport.zip", payload)) {
             is HostBusinessResult.Success -> {
                 val mapped = result.strictMap("catalogExport.zip") { data ->
                     val encoded = expectStringValue(data, "catalogExport.zip")
@@ -65,7 +70,7 @@ object CatalogExport {
         ZipOutputStream(buffer).use { zip ->
             for (item in listed) {
                 val title = item.catalog.displayTitle()
-                val name = entryName(title, item.catalog.fileName, used)
+                val name = entryNameLegacy(title, item.catalog.fileName, used)
                 val json = documentLegacy(item.catalog, postsOfLegacy(item.clips))
                 zip.putNextEntry(ZipEntry(name))
                 zip.write(json.toByteArray(Charsets.UTF_8))

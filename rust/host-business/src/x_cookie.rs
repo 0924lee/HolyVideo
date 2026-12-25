@@ -21,7 +21,7 @@ fn kept(name: &str) -> bool {
 }
 
 fn is_header_unsafe(text: &str) -> bool {
-    text.chars().any(|c| c == '\n' || c == '\r' || c == ';')
+    text.chars().any(|c| c < ' ' || c == '\x7f' || c == ';')
 }
 
 fn validate_session(auth_token: &str, ct0: &str) -> BizResult<()> {
@@ -29,7 +29,7 @@ fn validate_session(auth_token: &str, ct0: &str) -> BizResult<()> {
         return Err(BizError::x_collect("需要 auth_token 和 ct0。应用不会读取浏览器。"));
     }
     if is_header_unsafe(auth_token) || is_header_unsafe(ct0) {
-        return Err(BizError::x_collect("cookie 里不能包含换行或分号。"));
+        return Err(BizError::x_collect("cookie 里不能包含换行、控制字符或分号。"));
     }
     Ok(())
 }
@@ -71,10 +71,7 @@ fn parse_lines(text: &str) -> HashMap<String, Piece> {
         if line.contains('\t') {
             let parts: Vec<&str> = line.split('\t').collect();
             if parts.len() >= 7 && !parts[5].trim().is_empty() && kept(parts[5]) {
-                let expiry = parts[4]
-                    .trim()
-                    .parse::<i64>()
-                    .ok()
+                let expiry = crate::json_compat::kotlin_long_or_null(parts[4])
                     .filter(|v| *v > 0)
                     .and_then(|v| v.checked_mul(1000));
                 found.insert(
@@ -103,15 +100,45 @@ fn parse_lines(text: &str) -> HashMap<String, Piece> {
     found
 }
 
+fn is_json_bool_primitive(value: &Value) -> bool {
+    match value {
+        Value::Bool(_) => true,
+        Value::String(s) => s.eq_ignore_ascii_case("true") || s.eq_ignore_ascii_case("false"),
+        _ => false,
+    }
+}
+
 fn primitive_text(element: Option<&Value>) -> String {
     match element {
-        Some(Value::String(text)) => text.clone(),
+        Some(Value::Bool(_)) => String::new(),
+        Some(Value::Null) => "null".to_string(),
+        Some(Value::String(text)) => {
+            if text.eq_ignore_ascii_case("true") || text.eq_ignore_ascii_case("false") {
+                String::new()
+            } else {
+                text.clone()
+            }
+        }
         Some(Value::Number(number)) => number.to_string(),
         _ => String::new(),
     }
 }
 
+fn normalize_epoch_millis(millis: i64) -> Option<i64> {
+    if millis <= 0 {
+        return None;
+    }
+    if millis < 10_000_000_000 {
+        millis.checked_mul(1000)
+    } else {
+        Some(millis)
+    }
+}
+
 fn expiry_primitive(value: &Value) -> Option<i64> {
+    if is_json_bool_primitive(value) {
+        return None;
+    }
     match value {
         Value::Number(number) => {
             let millis = if let Some(long) = number.as_i64() {
@@ -124,22 +151,25 @@ fn expiry_primitive(value: &Value) -> Option<i64> {
             } else {
                 return None;
             };
-            if millis <= 0 {
-                return None;
-            }
-            if millis < 10_000_000_000 {
-                millis.checked_mul(1000)
-            } else {
-                Some(millis)
-            }
+            normalize_epoch_millis(millis)
         }
         Value::String(text) => {
             let trimmed = text.trim();
             if trimmed.is_empty() {
                 return None;
             }
-            let parsed = DateTime::parse_from_rfc3339(trimmed).ok()?;
-            Some(parsed.timestamp_millis())
+            if let Some(long) = crate::json_compat::kotlin_long_or_null(trimmed) {
+                return normalize_epoch_millis(long);
+            }
+            if let Some(double) = crate::json_compat::kotlin_double_or_null(trimmed) {
+                if double.is_finite() {
+                    return normalize_epoch_millis(double as i64);
+                }
+            }
+            if let Ok(parsed) = DateTime::parse_from_rfc3339(trimmed) {
+                return Some(parsed.timestamp_millis());
+            }
+            crate::time::parse_iso_offset_datetime(trimmed).map(|dt| dt.timestamp_millis())
         }
         _ => None,
     }
@@ -156,11 +186,16 @@ fn expiry_millis(obj: &serde_json::Map<String, Value>) -> Option<i64> {
     None
 }
 
-fn collect(element: &Value, found: &mut HashMap<String, Piece>) {
+const MAX_COLLECT_DEPTH: usize = 32;
+
+fn collect(element: &Value, found: &mut HashMap<String, Piece>, depth: usize) {
+    if depth > MAX_COLLECT_DEPTH {
+        return;
+    }
     match element {
         Value::Array(items) => {
             for item in items {
-                collect(item, found);
+                collect(item, found, depth + 1);
             }
         }
         Value::Object(obj) => {
@@ -183,12 +218,14 @@ fn collect(element: &Value, found: &mut HashMap<String, Piece>) {
             }
             let nested = obj.get("cookies").or_else(|| obj.get("Cookies"));
             if let Some(Value::Array(items)) = nested {
-                collect(&Value::Array(items.clone()), found);
+                for item in items {
+                    collect(item, found, depth + 1);
+                }
                 return;
             }
             for (key, value) in obj {
                 if kept(key) {
-                    if let Value::Bool(_) = value {
+                    if is_json_bool_primitive(value) {
                         continue;
                     }
                     if !matches!(value, Value::Object(_) | Value::Array(_)) {
@@ -218,7 +255,7 @@ fn parse_pieces(text: &str) -> BizResult<HashMap<String, Piece>> {
         let element: Value = serde_json::from_str(&stripped)
             .map_err(|_| BizError::x_collect("cookie JSON 无法解析。"))?;
         let mut found = HashMap::new();
-        collect(&element, &mut found);
+        collect(&element, &mut found, 0);
         Ok(found)
     } else {
         Ok(parse_lines(&stripped))

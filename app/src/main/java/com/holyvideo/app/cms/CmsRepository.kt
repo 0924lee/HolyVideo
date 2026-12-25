@@ -343,6 +343,7 @@ private fun CmsWrite.catalogId(): String = when (this) {
 
 internal object CmsCachePolicy {
     fun isFresh(now: Long, fetchedAt: Long, ttl: Long, hasValue: Boolean, caller: HostBusinessCaller = HostBusinessNative): Boolean {
+        if (caller === HostBusinessNative) return isFreshLegacy(now, fetchedAt, ttl, hasValue)
         when (val result = caller.call("cmsRepository.isFresh", buildJsonObject {
             put("now", now)
             put("fetchedAt", fetchedAt)
@@ -365,6 +366,7 @@ internal object CmsCachePolicy {
         hasValue && now - fetchedAt < ttl
 
     fun overflowIds(ids: List<String>, cap: Int, caller: HostBusinessCaller = HostBusinessNative): List<String> {
+        if (caller === HostBusinessNative) return overflowIdsLegacy(ids, cap)
         when (val result = caller.call("cmsRepository.overflowIds", buildJsonObject {
             put("ids", buildJsonArray { ids.forEach { add(JsonPrimitive(it)) } })
             put("cap", cap)
@@ -415,6 +417,7 @@ private fun parseParams(element: kotlinx.serialization.json.JsonElement, what: S
 }
 
 internal fun cmsBrowsePlanData(typeId: String?, page: Int, caller: HostBusinessCaller = HostBusinessNative): CmsPagePlan {
+    if (caller === HostBusinessNative) return cmsBrowsePlanLegacy(typeId, page)
     when (val result = caller.call("cmsRepository.browsePlan", buildJsonObject {
         put("typeId", typeId?.let(::JsonPrimitive) ?: JsonNull)
         put("page", page)
@@ -448,6 +451,7 @@ internal fun cmsBrowsePlanLegacy(typeId: String?, page: Int): CmsPagePlan {
 }
 
 internal fun cmsSearchPlanData(word: String, page: Int, caller: HostBusinessCaller = HostBusinessNative): CmsSearchPlanData {
+    if (caller === HostBusinessNative) return cmsSearchPlanLegacy(word, page)
     when (val result = caller.call("cmsRepository.searchPlan", buildJsonObject {
         put("word", word)
         put("page", page)

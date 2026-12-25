@@ -147,8 +147,8 @@ fn richer(first: SourceVariant, second: SourceVariant) -> SourceVariant {
         width: first.width.max(second.width),
         height: first.height.max(second.height),
         bit_rate: first.bit_rate.max(second.bit_rate),
-        content_type: if !first.content_type.is_empty() { first.content_type } else { second.content_type },
-        label: if !first.label.is_empty() { first.label } else { second.label },
+        content_type: if !first.content_type.trim().is_empty() { first.content_type } else { second.content_type },
+        label: if !first.label.trim().is_empty() { first.label } else { second.label },
     }
 }
 
@@ -201,7 +201,7 @@ pub fn normalize(
         current.width = if current.width > 0 { current.width } else { width.max(0) };
         current.height = if current.height > 0 { current.height } else { height.max(0) };
         current.bit_rate = if current.bit_rate > 0 { current.bit_rate } else { bit_rate.max(0) };
-        if current.content_type.is_empty() {
+        if current.content_type.trim().is_empty() {
             current.content_type = "video/mp4".into();
         }
     }
@@ -264,7 +264,9 @@ pub fn choose(variants: &[SourceVariant], tier: &QualityTier) -> Option<SourceVa
             let replace = match &best {
                 None => true,
                 Some(current) => {
-                    let c1 = (candidate.short_side() - tier.value).abs().cmp(&(current.short_side() - tier.value).abs());
+                    let cand_diff = (candidate.short_side() as i64 - tier.value as i64).abs();
+                    let curr_diff = (current.short_side() as i64 - tier.value as i64).abs();
+                    let c1 = cand_diff.cmp(&curr_diff);
                     let ord = c1
                         .then_with(|| current.pixel_count().cmp(&candidate.pixel_count()))
                         .then_with(|| current.bit_rate.cmp(&candidate.bit_rate));
@@ -285,7 +287,9 @@ pub fn choose(variants: &[SourceVariant], tier: &QualityTier) -> Option<SourceVa
             let replace = match &best {
                 None => true,
                 Some(current) => {
-                    let c1 = (candidate.bit_rate - tier.value).abs().cmp(&(current.bit_rate - tier.value).abs());
+                    let cand_diff = (candidate.bit_rate as i64 - tier.value as i64).abs();
+                    let curr_diff = (current.bit_rate as i64 - tier.value as i64).abs();
+                    let c1 = cand_diff.cmp(&curr_diff);
                     let ord = c1.then_with(|| current.pixel_count().cmp(&candidate.pixel_count()));
                     ord == Ordering::Less
                 }
@@ -344,6 +348,19 @@ fn variant_int(obj: &JMap, key: &str) -> i32 {
     0
 }
 
+pub fn decode_strict(raw: Option<&str>) -> BizResult<Vec<SourceVariant>> {
+    let text = raw.unwrap_or("").trim();
+    if text.is_empty() || text == "[]" {
+        return Ok(Vec::new());
+    }
+    let Value::Array(items) = serde_json::from_str::<Value>(text)
+        .map_err(|_| crate::error::BizError::fallback("lenient source variants json"))?
+    else {
+        return Ok(Vec::new());
+    };
+    Ok(decode_items(items))
+}
+
 pub fn decode(raw: Option<&str>) -> Vec<SourceVariant> {
     let text = raw.unwrap_or("").trim();
     if text.is_empty() || text == "[]" {
@@ -352,6 +369,10 @@ pub fn decode(raw: Option<&str>) -> Vec<SourceVariant> {
     let Ok(Value::Array(items)) = serde_json::from_str::<Value>(text) else {
         return Vec::new();
     };
+    decode_items(items)
+}
+
+fn decode_items(items: Vec<Value>) -> Vec<SourceVariant> {
     let mut out = Vec::new();
     for item in items {
         let Some(obj) = item.as_object() else { continue };
@@ -379,5 +400,5 @@ pub fn normalize_json(payload: &Value) -> BizResult<Value> {
     let height = payload.get("height").and_then(Value::as_i64).unwrap_or(0) as i32;
     let bit_rate = payload.get("bitRate").and_then(Value::as_i64).unwrap_or(0) as i32;
     let out = normalize(raw, best_url, width, height, bit_rate);
-    Ok(serde_json::to_value(out).unwrap())
+    serde_json::to_value(out).map_err(|e| crate::error::BizError::native(e.to_string()))
 }

@@ -131,6 +131,7 @@ object TelegramThumbPlan {
         parse: (String) -> Pair<Long, Long>?,
         limit: Int = MESSAGE_BATCH, caller: HostBusinessCaller = HostBusinessNative
     ): List<MessageBatch> {
+        if (caller === HostBusinessNative) return batchesLegacy(keys, parse, limit)
         when (val result = caller.call("telegramThumb.batches", buildJsonObject {
             put("keys", buildJsonArray { keys.forEach { add(JsonPrimitive(it)) } })
             put("limit", limit)

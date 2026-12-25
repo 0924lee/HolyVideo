@@ -36,17 +36,25 @@ fun interface HostBusinessCaller {
  * so every caller can fall back to the unchanged Kotlin implementation.
  */
 internal object HostBusinessNative : HostBusinessCaller {
-    private val json = Json { ignoreUnknownKeys = true; isLenient = true }
+    private val json = Json { ignoreUnknownKeys = true }
+    private const val MAX_COVER_BYTES = 16 * 1024 * 1024
     private val loaded = AtomicBoolean(false)
     private val shapeFallbacks = AtomicInteger(0)
     @Volatile private var attempted = false
     @Volatile var lastError: String? = null
         private set
+    @Volatile var fallbackLogger: ((String) -> Unit)? = { message ->
+        runCatching { android.util.Log.w("HostBusinessNative", message) }
+    }
 
     fun isAvailable(): Boolean = load()
 
-    internal fun noteShapeFallback() {
+    internal fun noteShapeFallback(detail: String = "") {
         shapeFallbacks.incrementAndGet()
+        if (detail.isNotBlank()) {
+            lastError = detail
+            fallbackLogger?.invoke("shape fallback: $detail")
+        }
     }
 
     internal fun shapeFallbackCount(): Int = shapeFallbacks.get()
@@ -79,6 +87,9 @@ internal object HostBusinessNative : HostBusinessCaller {
         var dir: File? = File(System.getProperty("user.dir") ?: ".").absoluteFile
         val candidates = listOf(
             "app/build/host-business/linux-x86_64/libhost_business.so",
+            "app/build/host-business/linux-arm64/libhost_business.so",
+            "app/build/host-business/darwin-arm64/libhost_business.dylib",
+            "app/build/host-business/darwin-x86_64/libhost_business.dylib",
             "build/host-business/linux-x86_64/libhost_business.so",
             "app/src/test/resources/natives/linux-x86_64/libhost_business.so",
         )
@@ -130,9 +141,39 @@ internal object HostBusinessNative : HostBusinessCaller {
                     HostBusinessResult.Failure(kind, message)
                 }
             }
-        } catch (error: Throwable) {
+        } catch (error: java.util.concurrent.CancellationException) {
+            throw error
+        } catch (error: Exception) {
             lastError = error.message ?: error.javaClass.simpleName
+            fallbackLogger?.invoke("nativeCall failed for $op: $lastError")
             HostBusinessResult.Unavailable
+        } catch (error: UnsatisfiedLinkError) {
+            lastError = error.message ?: "unsatisfied link for $op"
+            fallbackLogger?.invoke("nativeCall link error for $op: $lastError")
+            HostBusinessResult.Unavailable
+        }
+    }
+
+    /**
+     * Binary catalog ZIP export without Base64-in-JSON overhead.
+     * Returns null when native library is unavailable or failed outside IllegalArgumentException.
+     */
+    fun exportCatalogZip(payload: JsonObject): ByteArray? {
+        if (!load()) return null
+        return try {
+            nativeExportCatalogZip(payload.toString()) ?: run {
+                lastError = "native exportCatalogZip returned null"
+                null
+            }
+        } catch (error: IllegalArgumentException) {
+            throw error
+        } catch (error: UnsatisfiedLinkError) {
+            lastError = error.message
+            null
+        } catch (error: Exception) {
+            lastError = error.message ?: error.javaClass.simpleName
+            fallbackLogger?.invoke("exportCatalogZip failed: $lastError")
+            null
         }
     }
 
@@ -141,9 +182,14 @@ internal object HostBusinessNative : HostBusinessCaller {
      * or the native call failed outside a business error; callers then use the Kotlin path.
      */
     fun decryptCover(bytes: ByteArray, algorithm: String, key: String, iv: String): ByteArray? {
+        require(bytes.size <= MAX_COVER_BYTES) { "封面数据过大。" }
         if (!load()) return null
         return try {
-            nativeDecryptCover(bytes, algorithm, key, iv)
+            nativeDecryptCover(bytes, algorithm, key, iv) ?: run {
+                lastError = "native decryptCover returned null"
+                fallbackLogger?.invoke("decryptCover returned null (possible panic or JNI error)")
+                null
+            }
         } catch (error: IllegalArgumentException) {
             throw HostBusinessNativeException(error.message ?: "封面没有解开。")
         } catch (error: UnsatisfiedLinkError) {
@@ -154,6 +200,9 @@ internal object HostBusinessNative : HostBusinessCaller {
 
     @JvmStatic
     private external fun nativeCall(op: String, payloadJson: String): String?
+
+    @JvmStatic
+    private external fun nativeExportCatalogZip(payloadJson: String): ByteArray?
 
     @JvmStatic
     private external fun nativeDecryptCover(

@@ -23,12 +23,15 @@ import com.holyvideo.app.plugin.pluginJsonQuote
 import com.holyvideo.app.plugin.pluginJsonQuoteLegacy
 import com.holyvideo.app.plugin.pluginSplitLines
 import com.holyvideo.app.plugin.pluginSplitLinesLegacy
+import com.holyvideo.app.business.HostBusinessNative
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class HostBusinessRepositoryComparisonTest {
     @Test
     fun catalogRefreshMatchesLegacy() {
+        assertTrue("native unavailable: ${HostBusinessNative.lastError}", HostBusinessNative.isAvailable())
         val existing = listOf(clip("a", playable = true), clip("b", playable = false))
         val incoming = listOf(
             clip("b", playable = false, epoch = 20),

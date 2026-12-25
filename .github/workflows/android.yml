@@ -256,6 +256,10 @@ jobs:
         if: env.RUN_TESTS == 'true'
         run: cargo test --manifest-path rust/cms-tls/Cargo.toml -- --test-threads=8
 
+      - name: 测试宿主 Rust 业务库
+        if: env.RUN_TESTS == 'true'
+        run: cargo test --locked --manifest-path rust/host-business/Cargo.toml
+
       - name: 安装 NDK
         if: env.RUN_TESTS == 'true' || env.ASSEMBLE_APK == 'true'
         run: |

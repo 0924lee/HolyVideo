@@ -13,12 +13,15 @@ fn shanghai_offset() -> FixedOffset {
 
 /// Parses an ISO offset date-time like java.time.OffsetDateTime.parse (ISO_OFFSET_DATE_TIME).
 pub fn parse_iso_offset_datetime(text: &str) -> Option<DateTime<Utc>> {
-    if let Ok(dt) = DateTime::parse_from_rfc3339(text) {
-        return Some(dt.with_timezone(&Utc));
-    }
     let t_pos = text.find('T')?;
     if t_pos != 10 {
         return None;
+    }
+    if let Ok(dt) = DateTime::parse_from_rfc3339(text) {
+        if dt.offset().local_minus_utc().abs() > 18 * 3600 {
+            return None;
+        }
+        return Some(dt.with_timezone(&Utc));
     }
     let date_part = &text[..t_pos];
     let rest = &text[t_pos + 1..];
@@ -37,6 +40,9 @@ pub fn parse_iso_offset_datetime(text: &str) -> Option<DateTime<Utc>> {
     } else {
         let sign = if offset_part.starts_with('+') { 1 } else { -1 };
         let body = &offset_part[1..];
+        if !body.is_ascii() {
+            return None;
+        }
         let (h, m, s) = if let Some((a, b)) = body.split_once(':') {
             match b.split_once(':') {
                 Some((mm, ss)) => (a, mm, ss),
@@ -51,9 +57,9 @@ pub fn parse_iso_offset_datetime(text: &str) -> Option<DateTime<Utc>> {
         } else {
             return None;
         };
-        if !h.chars().all(|c| c.is_ascii_digit())
-            || !m.chars().all(|c| c.is_ascii_digit())
-            || !s.chars().all(|c| c.is_ascii_digit())
+        if !h.bytes().all(|b| b.is_ascii_digit())
+            || !m.bytes().all(|b| b.is_ascii_digit())
+            || !s.bytes().all(|b| b.is_ascii_digit())
         {
             return None;
         }
@@ -63,7 +69,11 @@ pub fn parse_iso_offset_datetime(text: &str) -> Option<DateTime<Utc>> {
         if hours > 18 || minutes > 59 || seconds > 59 {
             return None;
         }
-        sign * (hours * 3600 + minutes * 60 + seconds)
+        let total = hours * 3600 + minutes * 60 + seconds;
+        if total > 18 * 3600 {
+            return None;
+        }
+        sign * total
     };
     let mut normalized_time = time_part.to_string();
     if normalized_time.matches(':').count() == 1 {
@@ -76,6 +86,16 @@ pub fn parse_iso_offset_datetime(text: &str) -> Option<DateTime<Utc>> {
     .ok()?;
     let utc_naive = naive - chrono::Duration::seconds(offset_seconds as i64);
     Some(Utc.from_utc_datetime(&utc_naive))
+}
+
+fn exact_pattern_len_ok(text: &str, pattern: &str) -> bool {
+    let expected_len = match pattern {
+        "%Y-%m-%d %H:%M:%S" | "%Y/%m/%d %H:%M:%S" | "%Y.%m.%d %H:%M:%S" | "%Y-%m-%dT%H:%M:%S" => 19,
+        "%Y-%m-%d %H:%M" | "%Y/%m/%d %H:%M" | "%Y.%m.%d %H:%M" => 16,
+        "%Y-%m-%dT%H:%M:%S%.3f" => 23,
+        _ => return true,
+    };
+    text.len() == expected_len && text.is_ascii()
 }
 
 /// ShanghaiTime.parseEpochMillis in catalog/ShanghaiTime.kt.
@@ -100,6 +120,9 @@ pub fn parse_epoch_millis(raw: &str) -> i64 {
         "%Y-%m-%dT%H:%M:%S%.3f",
     ];
     for pattern in patterns {
+        if !exact_pattern_len_ok(text, pattern) {
+            continue;
+        }
         if let Ok(naive) = NaiveDateTime::parse_from_str(text, pattern) {
             let local = shanghai_offset().from_local_datetime(&naive);
             if let Some(dt) = local.single() {

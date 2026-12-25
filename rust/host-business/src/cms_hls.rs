@@ -21,12 +21,36 @@ fn authority_of(url: &str) -> Option<&str> {
     Some(&rest[..end])
 }
 
+fn has_uri_scheme(text: &str) -> Option<&str> {
+    let colon = text.find(':')?;
+    let before = &text[..colon];
+    if before.is_empty() || before.contains('/') || before.contains('?') || before.contains('#') {
+        return None;
+    }
+    let mut chars = before.chars();
+    let first = chars.next()?;
+    if first.is_ascii_alphabetic()
+        && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
+    {
+        Some(before)
+    } else {
+        None
+    }
+}
+
 fn normalize_path(path: &str) -> String {
     let leading = path.starts_with('/');
+    let trailing = path.ends_with('/') || path.ends_with("/.") || path.ends_with("/..");
     let mut parts: Vec<&str> = Vec::new();
     for segment in path.split('/') {
         match segment {
-            "" | "." => {}
+            "" => {
+                // Keep empty inner segments (matching java.net.URI.resolve)
+                if !parts.is_empty() {
+                    parts.push("");
+                }
+            }
+            "." => {}
             ".." => {
                 if matches!(parts.last(), Some(last) if *last != "..") {
                     parts.pop();
@@ -37,12 +61,19 @@ fn normalize_path(path: &str) -> String {
             other => parts.push(other),
         }
     }
+    while parts.last() == Some(&"") {
+        parts.pop();
+    }
     let body = parts.join("/");
-    if leading {
+    let mut out = if leading {
         format!("/{}", body)
     } else {
         body
+    };
+    if trailing && !out.ends_with('/') {
+        out.push('/');
     }
+    out
 }
 
 fn resolve_url(base: &str, reference: &str) -> Option<String> {
@@ -50,7 +81,16 @@ fn resolve_url(base: &str, reference: &str) -> Option<String> {
     if trimmed.is_empty() {
         return None;
     }
-    if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+    if !crate::cms_urls::is_valid_uri_reference(trimmed) && parse_java_uri(trimmed).is_err() {
+        return None;
+    }
+    if let Some(scheme) = has_uri_scheme(trimmed) {
+        if !scheme.eq_ignore_ascii_case("http") && !scheme.eq_ignore_ascii_case("https") {
+            return None;
+        }
+        if parse_java_uri(trimmed).is_err() {
+            return None;
+        }
         if blocked_host(&crate::cms_urls::cms_host(trimmed)) {
             return None;
         }
@@ -61,8 +101,13 @@ fn resolve_url(base: &str, reference: &str) -> Option<String> {
     let authority = authority_of(base)?.to_string();
     let joined = if let Some(rest) = trimmed.strip_prefix("//") {
         format!("{}://{}", scheme, rest)
-    } else if let Some(rest) = trimmed.strip_prefix('/') {
-        format!("{}://{}/{}", scheme, authority, rest)
+    } else if trimmed.starts_with('/') {
+        let (ref_path, ref_suffix) = match trimmed.find(|c| c == '?' || c == '#') {
+            Some(index) => (&trimmed[..index], &trimmed[index..]),
+            None => (trimmed, ""),
+        };
+        let normalized = normalize_path(ref_path);
+        format!("{}://{}{}{}", scheme, authority, normalized, ref_suffix)
     } else if trimmed.starts_with('?') {
         let path = if base_uri.raw_path.is_empty() { "/".to_string() } else { base_uri.raw_path.clone() };
         format!("{}://{}{}{}", scheme, authority, path, trimmed)
@@ -82,7 +127,8 @@ fn resolve_url(base: &str, reference: &str) -> Option<String> {
         let combined = normalize_path(&format!("{}{}", directory, ref_path));
         format!("{}://{}{}{}", scheme, authority, combined, ref_suffix)
     };
-    if !joined.starts_with("http://") && !joined.starts_with("https://") {
+    let joined_lower = joined.to_ascii_lowercase();
+    if !joined_lower.starts_with("http://") && !joined_lower.starts_with("https://") {
         return None;
     }
     if blocked_host(&crate::cms_urls::cms_host(&joined)) {
@@ -92,11 +138,16 @@ fn resolve_url(base: &str, reference: &str) -> Option<String> {
 }
 
 fn quoted_uri(line: &str) -> Option<String> {
-    const MARKER: &str = "URI=\"";
-    let lower = line.to_lowercase();
-    let start = lower.find("uri=\"")?;
+    const MARKER: &[u8] = b"uri=\"";
+    let bytes = line.as_bytes();
+    if bytes.len() < MARKER.len() {
+        return None;
+    }
+    let start = bytes
+        .windows(MARKER.len())
+        .position(|window| window.eq_ignore_ascii_case(MARKER))?;
     let from = start + MARKER.len();
-    let end = line[from..].find('"').map(|offset| from + offset)?;
+    let end = line.get(from..)?.find('"').map(|offset| from + offset)?;
     if end <= from {
         return None;
     }

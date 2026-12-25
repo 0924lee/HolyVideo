@@ -113,7 +113,7 @@ pub fn user_id(raw: &str) -> BizResult<String> {
     if text.is_empty() {
         return Ok(String::new());
     }
-    if text.chars().any(|c| !c.is_numeric()) {
+    if text.chars().any(|c| !c.is_ascii_digit()) {
         return Err(BizError::x_collect("用户 id 必须是数字。"));
     }
     Ok(text.to_string())

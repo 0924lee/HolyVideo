@@ -1,11 +1,14 @@
 package com.holyvideo.app.telegram
 
+import com.holyvideo.app.business.HostBusinessNative
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class HostBusinessTelegramComparisonTest {
     @Test
     fun telegramCatalogHelpersMatchLegacy() {
+        assertTrue("native unavailable: ${HostBusinessNative.lastError}", HostBusinessNative.isAvailable())
         val videos = listOf(
             video(42, date = 1_700_000_042, caption = "一条公开视频"),
             video(41, date = 1_700_000_041, caption = "旧", username = "", albumId = 9, durationSec = 0, width = 0, height = 0, mime = ""),

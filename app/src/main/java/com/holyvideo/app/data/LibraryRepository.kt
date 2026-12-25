@@ -933,6 +933,7 @@ internal fun libraryDedupeRowsLegacy(rows: List<ClipEntity>): List<ClipEntity> {
 }
 
 internal fun librarySideShelf(platform: String, caller: HostBusinessCaller = HostBusinessNative): Boolean {
+    if (caller === HostBusinessNative) return librarySideShelfLegacy(platform)
     when (val result = caller.call("libraryRepository.sideShelf", buildJsonObject {
         put("platform", platform)
     })) {
@@ -953,6 +954,7 @@ internal fun librarySideShelfLegacy(platform: String): Boolean {
 }
 
 internal fun libraryPreferredCatalogId(catalogs: List<CatalogEntity>, caller: HostBusinessCaller = HostBusinessNative): String {
+    if (caller === HostBusinessNative) return libraryPreferredCatalogIdLegacy(catalogs)
     when (val result = caller.call("libraryRepository.preferredCatalogId", buildJsonObject {
         put("catalogs", buildJsonArray {
             catalogs.forEach {

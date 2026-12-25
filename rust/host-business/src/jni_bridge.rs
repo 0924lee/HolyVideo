@@ -268,7 +268,7 @@ fn dispatch(op: &str, payload: &Value) -> BizResult<Value> {
         }
         "sourceVariants.decode" => {
             let raw = payload.get("raw").and_then(Value::as_str);
-            let out = source_variants::decode(raw);
+            let out = source_variants::decode_strict(raw)?;
             Ok(serde_json::to_value(out).map_err(|e| BizError::native(e.to_string()))?)
         }
         "sourceVariants.select" | "sourceVariants.choose" => {
@@ -923,7 +923,7 @@ fn dispatch(op: &str, payload: &Value) -> BizResult<Value> {
             payload.get("ttl").and_then(Value::as_i64).unwrap_or(0),
             payload_bool(payload, "hasValue"),
         ))),
-        "cmsRepository.overflowIds" | "pluginRepo.overflowIds" => {
+        "cmsRepository.overflowIds" => {
             let ids: Vec<String> = serde_json::from_value(
                 payload.get("ids").cloned().unwrap_or(Value::Array(Vec::new())),
             )
@@ -1010,13 +1010,11 @@ fn dispatch(op: &str, payload: &Value) -> BizResult<Value> {
             let draft = x_catalog_writer::build_from_payload(payload)?;
             Ok(serde_json::to_value(draft).map_err(|e| BizError::native(e.to_string()))?)
         }
-        "coverCipher.material" => {
-            let bytes = cover_cipher::material(payload_str(payload, "raw"))?;
-            Ok(Value::Array(bytes.into_iter().map(|b| Value::from(b as i64)).collect()))
-        }
         _ => Err(BizError::native(format!("unknown host business op: {}", op))),
     }
 }
+
+const MAX_COVER_BYTES: usize = 16 * 1024 * 1024;
 
 fn return_string(env: &mut JNIEnv, text: String) -> jstring {
     env.new_string(text)
@@ -1063,6 +1061,41 @@ pub extern "system" fn Java_com_holyvideo_app_business_HostBusinessNative_native
 }
 
 #[no_mangle]
+pub extern "system" fn Java_com_holyvideo_app_business_HostBusinessNative_nativeExportCatalogZip<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    payload: JString<'local>,
+) -> jbyteArray {
+    let outcome = catch_unwind(AssertUnwindSafe(|| {
+        let payload_text: String = match env.get_string(&payload) {
+            Ok(value) => value.into(),
+            Err(_) => return Ok(None),
+        };
+        let payload_value: Value = serde_json::from_str(&payload_text)
+            .map_err(|e| BizError::native(format!("payload json: {}", e)))?;
+        let listed: Vec<catalog_export::ListedCatalogInput> = serde_json::from_value(
+            payload_value.get("listed").cloned().unwrap_or(Value::Array(Vec::new())),
+        )
+        .map_err(|e| BizError::native(format!("listed payload: {}", e)))?;
+        let bytes = catalog_export::zip_bytes(&listed)?;
+        Ok::<Option<Vec<u8>>, BizError>(Some(bytes))
+    }));
+    match outcome {
+        Ok(Ok(Some(bytes))) => match env.byte_array_from_slice(&bytes) {
+            Ok(array) => array.into_raw(),
+            Err(_) => std::ptr::null_mut(),
+        },
+        Ok(Ok(None)) => std::ptr::null_mut(),
+        Ok(Err(error)) if error.kind == ErrorKind::IllegalArgument => {
+            let _ = env.throw_new("java/lang/IllegalArgumentException", error.message);
+            std::ptr::null_mut()
+        }
+        Ok(Err(_)) => std::ptr::null_mut(),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+#[no_mangle]
 pub extern "system" fn Java_com_holyvideo_app_business_HostBusinessNative_nativeDecryptCover<'local>(
     mut env: JNIEnv<'local>,
     _class: JClass<'local>,
@@ -1072,6 +1105,13 @@ pub extern "system" fn Java_com_holyvideo_app_business_HostBusinessNative_native
     iv: JString<'local>,
 ) -> jbyteArray {
     let outcome = catch_unwind(AssertUnwindSafe(|| {
+        let len = match env.get_array_length(&encrypted) {
+            Ok(n) if n >= 0 => n as usize,
+            _ => return Ok(None),
+        };
+        if len > MAX_COVER_BYTES {
+            return Err(BizError::illegal_argument("封面数据过大。"));
+        }
         let bytes = match env.convert_byte_array(&encrypted) {
             Ok(bytes) => bytes,
             Err(_) => return Ok(None),

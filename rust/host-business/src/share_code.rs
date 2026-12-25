@@ -2,7 +2,6 @@ use crate::cms_urls::payload;
 use crate::error::{BizError, BizResult};
 use crate::json_compat::utf16_len;
 use base64::Engine;
-use flate2::read::MultiGzDecoder;
 use flate2::write::GzEncoder;
 use flate2::Compression;
 use std::io::{Read, Write};
@@ -57,24 +56,48 @@ pub fn decode_body(body: &str) -> BizResult<String> {
 }
 
 fn ungzip(bytes: &[u8]) -> BizResult<Vec<u8>> {
-    let mut decoder = MultiGzDecoder::new(bytes);
+    use flate2::read::GzDecoder;
+    use std::io::Cursor;
+
     let mut out = Vec::new();
     let mut buffer = [0u8; 8192];
-    let mut total = 0usize;
-    loop {
-        match decoder.read(&mut buffer) {
-            Ok(0) => break,
-            Ok(read) => {
-                total += read;
-                if total > MAX_UNZIPPED {
-                    return Err(BizError::plugin_input("分享码解开后太大。"));
+    let mut pos = 0usize;
+    let mut members = 0usize;
+    while pos < bytes.len() {
+        let mut cursor = Cursor::new(&bytes[pos..]);
+        let mut decoder = GzDecoder::new(&mut cursor);
+        let mut member_ok = true;
+        loop {
+            match decoder.read(&mut buffer) {
+                Ok(0) => break,
+                Ok(read) => {
+                    if out.len() + read > MAX_UNZIPPED {
+                        return Err(BizError::plugin_input("分享码解开后太大。"));
+                    }
+                    out.extend_from_slice(&buffer[..read]);
                 }
-                out.extend_from_slice(&buffer[..read]);
-            }
-            Err(_) => {
-                return Err(BizError::plugin_input("分享码无法解压。"));
+                Err(_) => {
+                    member_ok = false;
+                    break;
+                }
             }
         }
+        if !member_ok {
+            // Match Java GZIPInputStream: trailing non-gzip garbage after a valid member is ignored.
+            if members > 0 {
+                break;
+            }
+            return Err(BizError::plugin_input("分享码无法解压。"));
+        }
+        let consumed = decoder.into_inner().position() as usize;
+        if consumed == 0 {
+            if members > 0 {
+                break;
+            }
+            return Err(BizError::plugin_input("分享码无法解压。"));
+        }
+        members += 1;
+        pos += consumed;
     }
     Ok(out)
 }

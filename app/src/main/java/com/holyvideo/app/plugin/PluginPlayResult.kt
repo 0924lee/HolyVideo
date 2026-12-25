@@ -240,6 +240,7 @@ object PluginPlayInfo {
             if (value.isBlank()) return
             if (name.equals("Referer", true) || name.equals("Origin", true)) {
                 if (CmsHeaderPolicy.forbidden(value)) return
+                if (value.any { it < ' ' || it == '\u007f' }) return
                 if (!value.startsWith("https://") && !value.startsWith("http://")) return
             }
             if (name.equals("User-Agent", true)) {

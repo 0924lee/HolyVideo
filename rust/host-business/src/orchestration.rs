@@ -186,13 +186,14 @@ pub fn telegram_summarize(title: &str, kept: i64, blocked: i64, complete: bool) 
 // ---------- Telegram thumb plan ----------
 
 pub fn telegram_ordered(visible: &[String], nearby: &[String]) -> Vec<String> {
-    let mut seen: Vec<String> = Vec::new();
+    let mut seen: HashSet<&str> = HashSet::new();
+    let mut out: Vec<String> = Vec::new();
     for item in visible.iter().chain(nearby.iter()) {
-        if !is_blank(item) && !seen.contains(item) {
-            seen.push(item.clone());
+        if !is_blank(item) && seen.insert(item.as_str()) {
+            out.push(item.clone());
         }
     }
-    seen
+    out
 }
 
 pub fn telegram_still_slots(grid_open: bool, playback_hungry: bool) -> i32 {
@@ -421,9 +422,14 @@ pub struct PikPakNode {
     pub variants: Vec<PikPakVariantDraft>,
 }
 
+fn pikpak_side_re() -> &'static Regex {
+    static RE: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"(\d{3,4})[ \t\n\x0B\f\r]*[pP]").unwrap())
+}
+
 fn pikpak_side_from_label(label: &str) -> i32 {
-    let re = Regex::new(r"(\d{3,4})\s*[pP]").unwrap();
-    re.captures(label)
+    pikpak_side_re()
+        .captures(label)
         .and_then(|caps| caps.get(1))
         .and_then(|group| group.as_str().parse::<i32>().ok())
         .unwrap_or(0)
@@ -695,10 +701,14 @@ pub fn pikpak_compact(option: &PikPakQuality) -> String {
     if option.original { "原文件".to_string() } else { "清晰度".to_string() }
 }
 
+fn pikpak_original_res_re() -> &'static Regex {
+    static RE: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"^原文件[ \t\n\x0B\f\r]+(\d{3,4}[pP])$").unwrap())
+}
+
 pub fn pikpak_strip_original_resolution(label: &str) -> String {
     let trimmed = label.trim();
-    let re = Regex::new(r"^原文件\s+(\d{3,4}[pP])$").unwrap();
-    if let Some(caps) = re.captures(trimmed) {
+    if let Some(caps) = pikpak_original_res_re().captures(trimmed) {
         caps.get(1).map(|m| m.as_str().to_string()).unwrap_or_else(|| label.to_string())
     } else {
         label.to_string()
@@ -820,7 +830,7 @@ pub fn refresh_note(progress: &BatchProgress, kind: &str) -> BizResult<BatchProg
 // ---------- Repository cache/URL policies ----------
 
 pub fn cache_is_fresh(now: i64, fetched_at: i64, ttl: i64, has_value: bool) -> bool {
-    has_value && now - fetched_at < ttl
+    has_value && now.saturating_sub(fetched_at) < ttl
 }
 
 pub fn overflow_ids(ids: &[String], cap: i32) -> Vec<String> {
@@ -880,17 +890,25 @@ pub fn cms_search_plan(word: &str, page: i32) -> BizResult<SearchPlan> {
     })
 }
 
+fn is_inline_playlist_url(url: &str) -> bool {
+    let Ok(uri) = crate::cms_urls::parse_java_uri(url) else {
+        return false;
+    };
+    uri.scheme.as_deref() == Some("https") && uri.raw_path.starts_with("/__holyvideo_inline__/")
+}
+
 pub fn accepted_playback_url(url: &str) -> BizResult<String> {
     if is_blank(url) {
         return Err(BizError::plugin_input("没有可播地址。"));
     }
-    if url.contains("/__holyvideo_inline__/") && url.starts_with("https://") {
-        return Ok(url.to_string());
-    }
     if !url.starts_with("https://") {
         return Err(BizError::plugin_input("播放地址只接受 HTTPS。"));
     }
-    if blocked_host(&cms_host(url)) {
+    let host = cms_host(url);
+    if is_inline_playlist_url(url) && host == "inline.holyvideo.invalid" {
+        return Ok(url.to_string());
+    }
+    if blocked_host(&host) {
         return Err(BizError::plugin_input("播放地址不能指向内网或本机。"));
     }
     Ok(url.to_string())
@@ -914,6 +932,12 @@ pub fn plugin_json_quote(text: &str) -> String {
             '"' => out.push_str("\\\""),
             '\n' => out.push_str("\\n"),
             '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            '\x08' => out.push_str("\\b"),
+            '\x0C' => out.push_str("\\f"),
+            c if (c as u32) < 0x20 => {
+                out.push_str(&format!("\\u{:04x}", c as u32));
+            }
             other => out.push(other),
         }
     }

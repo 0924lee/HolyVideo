@@ -1,5 +1,6 @@
 package com.holyvideo.app.player
 
+import com.holyvideo.app.business.HostBusinessNative
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -7,6 +8,8 @@ import org.junit.Test
 class HostBusinessPlayerStrategyComparisonTest {
     @Test
     fun startupBytesAndHoleMatchLegacy() {
+        assertTrue("native unavailable: ${HostBusinessNative.lastError}", HostBusinessNative.isAvailable())
+        val fallbacksBefore = HostBusinessNative.shapeFallbackCount()
         val rates = listOf(-1, 0, 1, 128_000, 768_000, 1_500_000, 10_000_000, 40_000_000, Int.MAX_VALUE)
         listOf(true, false).forEach { ahead ->
             rates.forEach { rate ->
@@ -25,6 +28,7 @@ class HostBusinessPlayerStrategyComparisonTest {
                 NeighborStartup.hole(cached, wanted),
             )
         }
+        assertEquals("unexpected shape fallback", fallbacksBefore, HostBusinessNative.shapeFallbackCount())
     }
 
     @Test

@@ -202,7 +202,7 @@ internal fun toResolvedSource(el: JsonElement): ResolvedSource {
 internal fun toSubscriptionDraft(el: JsonElement): SubscriptionDraft {
     val obj = expectJsonObject(el, "subscriptionDraft")
     val items = expectJsonArray(requiredField(obj, "items", "subscriptionDraft"), "subscriptionDraft.items")
-        .mapIndexed { index, item -> toSubscriptionSite(item) }
+        .map { item -> toSubscriptionSite(item) }
     return SubscriptionDraft(
         items = items,
         httpSkipped = objInt(obj, "httpSkipped", "subscriptionDraft"),

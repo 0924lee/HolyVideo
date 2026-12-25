@@ -52,6 +52,7 @@ internal object IdempotentRetry {
     }
 
     fun retriable(error: Throwable, caller: HostBusinessCaller = HostBusinessNative): Boolean {
+        if (caller === HostBusinessNative) return retriableLegacy(error)
         val cancellation = error is CancellationException
         val timeout = error is CmsError.Timeout
         val network = error is CmsError.Network

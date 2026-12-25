@@ -25,10 +25,8 @@ fn java_uri_illegal(ch: char) -> bool {
 }
 
 fn validate_percent_and_chars(text: &str, allow_brackets: bool) -> bool {
-    let bytes = text.as_bytes();
     let mut i = 0usize;
     let chars: Vec<char> = text.chars().collect();
-    let _ = bytes;
     while i < chars.len() {
         let ch = chars[i];
         if ch == '%' {
@@ -76,12 +74,14 @@ fn valid_reg_name(host: &str) -> bool {
     // java.net.URI requires RFC 2396 hostname labels for getHost() to be
     // non-null; an underscore, percent, leading dot or empty inner label turns
     // it into a registry authority with host == null. A single trailing dot is
-    // accepted (e.g. "example.com.").
+    // accepted (e.g. "example.com."). For non-4-octet-IPv4 hostnames, the top
+    // label must start with an ASCII letter (rejects shorthand IPv4 like 127.1).
     let trimmed = host.strip_suffix('.').unwrap_or(host);
     if trimmed.is_empty() || trimmed.starts_with('.') || trimmed.ends_with('.') {
         return false;
     }
-    for label in trimmed.split('.') {
+    let labels: Vec<&str> = trimmed.split('.').collect();
+    for label in &labels {
         if label.is_empty() {
             return false;
         }
@@ -92,7 +92,13 @@ fn valid_reg_name(host: &str) -> bool {
             return false;
         }
     }
-    true
+    if labels.len() == 4 && labels.iter().all(|l| !l.is_empty() && l.bytes().all(|b| b.is_ascii_digit())) {
+        return Ipv4Addr::from_str(trimmed).is_ok();
+    }
+    let Some(last) = labels.last() else {
+        return false;
+    };
+    last.as_bytes().first().map(|b| b.is_ascii_alphabetic()).unwrap_or(false)
 }
 
 fn parse_authority(authority: &str) -> Result<(Option<String>, Option<String>, i32), ()> {
@@ -341,32 +347,24 @@ fn ipv4_regex() -> &'static Regex {
 }
 
 pub fn blocked_host(host: &str) -> bool {
-    let mut bare = host.trim().to_lowercase();
-    if let Some(stripped) = bare.strip_prefix('[') {
-        bare = stripped.to_string();
-    }
-    if let Some(stripped) = bare.strip_suffix(']') {
-        bare = stripped.to_string();
-    }
+    let trimmed = host.trim().to_lowercase();
+    let unbracketed = if trimmed.starts_with('[') && trimmed.ends_with(']') && trimmed.len() >= 2 {
+        &trimmed[1..trimmed.len() - 1]
+    } else {
+        trimmed.trim_start_matches('[').trim_end_matches(']')
+    };
+    let bare = unbracketed.trim_end_matches('.');
     if bare.is_empty() {
         return true;
     }
     if bare == "localhost" || bare.ends_with(".localhost") || bare.ends_with(".local") {
         return true;
     }
-    let literal: String;
-    if ipv4_regex().is_match(&bare) {
-        literal = bare.clone();
-    } else if bare.contains(':') {
-        literal = bare.clone();
-    } else {
-        return false;
-    }
-    if literal.contains(':') {
-        let Ok(addr) = Ipv6Addr::from_str(&literal) else {
+    if bare.contains(':') {
+        let Ok(addr) = Ipv6Addr::from_str(bare) else {
             return true;
         };
-        if addr.is_unspecified() || addr.is_loopback() {
+        if addr.is_unspecified() || addr.is_loopback() || addr.is_multicast() {
             return true;
         }
         let segments = addr.segments();
@@ -374,7 +372,7 @@ pub fn blocked_host(host: &str) -> bool {
         if (segments[0] & 0xffc0) == 0xfe80 || (segments[0] & 0xffc0) == 0xfec0 {
             return true;
         }
-        // Unique local fc00::/7 (same explicit check as CmsUrls.blockedHost)
+        // Unique local fc00::/7
         let first_byte = (segments[0] >> 8) as u8;
         if first_byte == 0xfc || first_byte == 0xfd {
             return true;
@@ -382,22 +380,50 @@ pub fn blocked_host(host: &str) -> bool {
         if let Some(v4) = addr.to_ipv4_mapped() {
             return blocked_ipv4(v4);
         }
-        false
-    } else {
-        let Ok(addr) = Ipv4Addr::from_str(&literal) else {
+        return false;
+    }
+    // Reject non-canonical numeric IPv4 literals (decimal integer, hex, octal, shorthand like 127.1).
+    if ipv4_regex().is_match(bare) {
+        let Ok(addr) = Ipv4Addr::from_str(bare) else {
             return true;
         };
-        blocked_ipv4(addr)
+        return blocked_ipv4(addr);
     }
+    if is_non_canonical_ipv4_literal(bare) {
+        return true;
+    }
+    false
+}
+
+fn is_non_canonical_ipv4_literal(host: &str) -> bool {
+    let labels: Vec<&str> = host.split('.').collect();
+    if labels.is_empty() || labels.len() > 4 {
+        return false;
+    }
+    // If all labels are decimal digits or hex literals (0x...), treat as an IPv4 obfuscation attempt.
+    labels.iter().all(|label| {
+        if label.is_empty() {
+            return false;
+        }
+        if let Some(hex) = label.strip_prefix("0x") {
+            !hex.is_empty() && hex.bytes().all(|b| b.is_ascii_hexdigit())
+        } else {
+            label.bytes().all(|b| b.is_ascii_digit())
+        }
+    })
 }
 
 fn blocked_ipv4(addr: Ipv4Addr) -> bool {
     let octets = addr.octets();
+    let is_cgnat = octets[0] == 100 && (64..=127).contains(&octets[1]);
+    let is_multicast_or_reserved = octets[0] >= 224;
     addr.is_unspecified()
         || addr.is_loopback()
         || addr.is_link_local()
         || addr.is_private()
         || octets[0] == 0
+        || is_cgnat
+        || is_multicast_or_reserved
 }
 
 pub fn canonical_uri(uri: &JavaUri) -> String {
@@ -643,8 +669,8 @@ pub mod payload {
         }
         let padded = match compact.len() % 4 {
             0 => compact,
-            2 => format!("{}==", compact),
-            3 => format!("{}=", compact),
+            2 if !compact.contains('=') => format!("{}==", compact),
+            3 if !compact.contains('=') => format!("{}=", compact),
             _ => return None,
         };
         let engine = if url {

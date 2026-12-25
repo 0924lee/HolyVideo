@@ -421,18 +421,18 @@ pub fn entry_name(title: &str, file_name: &str, used: &[String]) -> String {
 }
 
 fn crc32(bytes: &[u8]) -> u32 {
-    let mut crc = 0xFFFF_FFFFu32;
-    for &byte in bytes {
-        crc ^= byte as u32;
-        for _ in 0..8 {
-            if crc & 1 != 0 {
-                crc = (crc >> 1) ^ 0xEDB8_8320;
-            } else {
-                crc >>= 1;
-            }
-        }
-    }
-    !crc
+    let mut hasher = flate2::Crc::new();
+    hasher.update(bytes);
+    hasher.sum()
+}
+
+fn deflate_bytes(bytes: &[u8]) -> BizResult<Vec<u8>> {
+    use std::io::Write;
+    let mut encoder = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::default());
+    encoder
+        .write_all(bytes)
+        .map_err(|_| BizError::native("目录压缩失败。"))?;
+    encoder.finish().map_err(|_| BizError::native("目录压缩失败。"))
 }
 
 fn push_u16(out: &mut Vec<u8>, value: u16) {
@@ -446,6 +446,9 @@ fn push_u32(out: &mut Vec<u8>, value: u32) {
 pub fn zip_bytes(listed: &[ListedCatalogInput]) -> BizResult<Vec<u8>> {
     if listed.is_empty() {
         return Err(BizError::illegal_argument("还没有可导出的目录。"));
+    }
+    if listed.len() > u16::MAX as usize {
+        return Err(BizError::illegal_argument("导出目录数量超过 ZIP 上限。"));
     }
     let mut used: Vec<String> = Vec::new();
     let mut entries: Vec<(String, Vec<u8>)> = Vec::new();
@@ -465,38 +468,46 @@ pub fn zip_bytes(listed: &[ListedCatalogInput]) -> BizResult<Vec<u8>> {
     let mut central: Vec<u8> = Vec::new();
     let mut offset = 0u32;
     const FLAGS: u16 = 0x0800;
+    const METHOD_DEFLATE: u16 = 8;
     const DATE: u16 = 0x0021;
     for (name, data) in &entries {
         let name_bytes = name.as_bytes();
+        let name_len = u16::try_from(name_bytes.len())
+            .map_err(|_| BizError::illegal_argument("导出文件名过长。"))?;
         let crc = crc32(data);
-        let size = data.len() as u32;
+        let uncompressed_size = u32::try_from(data.len())
+            .map_err(|_| BizError::illegal_argument("单个导出文件超过 ZIP32 上限。"))?;
+        let compressed = deflate_bytes(data)?;
+        let compressed_size = u32::try_from(compressed.len())
+            .map_err(|_| BizError::illegal_argument("压缩后文件超过 ZIP32 上限。"))?;
         let local_offset = offset;
         push_u32(&mut out, 0x0403_4b50);
         push_u16(&mut out, 20);
         push_u16(&mut out, FLAGS);
-        push_u16(&mut out, 0);
+        push_u16(&mut out, METHOD_DEFLATE);
         push_u16(&mut out, 0);
         push_u16(&mut out, DATE);
         push_u32(&mut out, crc);
-        push_u32(&mut out, size);
-        push_u32(&mut out, size);
-        push_u16(&mut out, name_bytes.len() as u16);
+        push_u32(&mut out, compressed_size);
+        push_u32(&mut out, uncompressed_size);
+        push_u16(&mut out, name_len);
         push_u16(&mut out, 0);
         out.extend_from_slice(name_bytes);
-        out.extend_from_slice(data);
-        offset = out.len() as u32;
+        out.extend_from_slice(&compressed);
+        offset = u32::try_from(out.len())
+            .map_err(|_| BizError::illegal_argument("导出包超过 ZIP32 上限。"))?;
 
         push_u32(&mut central, 0x0201_4b50);
         push_u16(&mut central, 20);
         push_u16(&mut central, 20);
         push_u16(&mut central, FLAGS);
-        push_u16(&mut central, 0);
+        push_u16(&mut central, METHOD_DEFLATE);
         push_u16(&mut central, 0);
         push_u16(&mut central, DATE);
         push_u32(&mut central, crc);
-        push_u32(&mut central, size);
-        push_u32(&mut central, size);
-        push_u16(&mut central, name_bytes.len() as u16);
+        push_u32(&mut central, compressed_size);
+        push_u32(&mut central, uncompressed_size);
+        push_u16(&mut central, name_len);
         push_u16(&mut central, 0);
         push_u16(&mut central, 0);
         push_u16(&mut central, 0);
@@ -505,14 +516,18 @@ pub fn zip_bytes(listed: &[ListedCatalogInput]) -> BizResult<Vec<u8>> {
         push_u32(&mut central, local_offset);
         central.extend_from_slice(name_bytes);
     }
-    let central_offset = out.len() as u32;
-    let central_size = central.len() as u32;
+    let central_offset = u32::try_from(out.len())
+        .map_err(|_| BizError::illegal_argument("导出包超过 ZIP32 上限。"))?;
+    let central_size = u32::try_from(central.len())
+        .map_err(|_| BizError::illegal_argument("导出目录索引超过 ZIP32 上限。"))?;
+    let entry_count = u16::try_from(entries.len())
+        .map_err(|_| BizError::illegal_argument("导出目录数量超过 ZIP 上限。"))?;
     out.extend_from_slice(&central);
     push_u32(&mut out, 0x0605_4b50);
     push_u16(&mut out, 0);
     push_u16(&mut out, 0);
-    push_u16(&mut out, entries.len() as u16);
-    push_u16(&mut out, entries.len() as u16);
+    push_u16(&mut out, entry_count);
+    push_u16(&mut out, entry_count);
     push_u32(&mut out, central_size);
     push_u32(&mut out, central_offset);
     push_u16(&mut out, 0);
