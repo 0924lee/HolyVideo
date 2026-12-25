@@ -1,10 +1,22 @@
 package com.holyvideo.app.catalog
 
+import com.holyvideo.app.business.HostBusinessNative
+import com.holyvideo.app.business.HostBusinessResult
+import com.holyvideo.app.business.expectStringList
+import com.holyvideo.app.business.expectStringValue
+import com.holyvideo.app.business.sourceDocumentJson
+import com.holyvideo.app.business.strictMap
+import com.holyvideo.app.business.toResolvedSource
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import com.holyvideo.app.business.HostBusinessCaller
 
 enum class SourceKind {
     X,
@@ -56,7 +68,22 @@ object CatalogSource {
         """(?i)https?://(?:www\.)?(?:mobile\.)?(?:x|twitter|fxtwitter|vxtwitter)\.com/([A-Za-z0-9_]{1,15})/status/\d+""",
     )
 
-    fun resolve(document: SourceDocument, preferStored: Boolean): ResolvedSource {
+    fun resolve(document: SourceDocument, preferStored: Boolean, caller: HostBusinessCaller = HostBusinessNative): ResolvedSource {
+        when (val result = caller.call("catalogSource.resolve", buildJsonObject {
+            put("document", sourceDocumentJson(document))
+            put("preferStored", preferStored)
+        })) {
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("catalogSource.resolve") { toResolvedSource(it) }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
+            is HostBusinessResult.Failure -> Unit
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return resolveLegacy(document, preferStored)
+    }
+
+    internal fun resolveLegacy(document: SourceDocument, preferStored: Boolean): ResolvedSource {
         val stored = storedSource(document.storedPlatform, document.storedAccounts)
         if (preferStored && stored != null) return stored
         val inferred = infer(document)
@@ -68,7 +95,21 @@ object CatalogSource {
         return inferred
     }
 
-    fun configure(raw: String): ResolvedSource {
+    fun configure(raw: String, caller: HostBusinessCaller = HostBusinessNative): ResolvedSource {
+        when (val result = caller.call("catalogSource.configure", buildJsonObject { put("raw", raw) })) {
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("catalogSource.configure") { toResolvedSource(it) }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
+            is HostBusinessResult.Failure -> if (result.kind == "illegalArgument") {
+                throw IllegalArgumentException(result.message)
+            }
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return configureLegacy(raw)
+    }
+
+    internal fun configureLegacy(raw: String): ResolvedSource {
         val handles = splitHandles(raw)
         if (handles.isEmpty()) {
             throw IllegalArgumentException("用户名不符合 X 账号格式。显示名不会被当成用户名。")
@@ -77,7 +118,22 @@ object CatalogSource {
         return ResolvedSource(SourceKind.X, handles, "")
     }
 
-    fun label(platform: String, handles: List<String>): String = when {
+    fun label(platform: String, handles: List<String>, caller: HostBusinessCaller = HostBusinessNative): String {
+        when (val result = caller.call("catalogSource.label", buildJsonObject {
+            put("platform", platform)
+            put("handles", buildJsonArray { handles.forEach { add(JsonPrimitive(it)) } })
+        })) {
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("catalogSource.label") { expectStringValue(it, "catalogSource.label") }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
+            is HostBusinessResult.Failure -> Unit
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return labelLegacy(platform, handles)
+    }
+
+    internal fun labelLegacy(platform: String, handles: List<String>): String = when {
         platform == "park" -> "来源 网站"
         platform == "plugin" -> "来源 插件"
         platform == "maccms" -> {
@@ -96,14 +152,44 @@ object CatalogSource {
         else -> "未识别来源"
     }
 
-    fun encodeAccounts(handles: List<String>): String = handles.joinToString("\n")
+    fun encodeAccounts(handles: List<String>, caller: HostBusinessCaller = HostBusinessNative): String {
+        when (val result = caller.call("catalogSource.encodeAccounts", buildJsonObject {
+            put("handles", buildJsonArray { handles.forEach { add(JsonPrimitive(it)) } })
+        })) {
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("catalogSource.encodeAccounts") {
+                    expectStringValue(it, "catalogSource.encodeAccounts")
+                }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
+            is HostBusinessResult.Failure -> Unit
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return encodeAccountsLegacy(handles)
+    }
 
-    fun decodeAccounts(raw: String): List<String> =
+    internal fun encodeAccountsLegacy(handles: List<String>): String = handles.joinToString("\n")
+
+    fun decodeAccounts(raw: String, caller: HostBusinessCaller = HostBusinessNative): List<String> {
+        when (val result = caller.call("catalogSource.decodeAccounts", buildJsonObject { put("raw", raw) })) {
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("catalogSource.decodeAccounts") {
+                    expectStringList(it, "catalogSource.decodeAccounts")
+                }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
+            is HostBusinessResult.Failure -> Unit
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return decodeAccountsLegacy(raw)
+    }
+
+    internal fun decodeAccountsLegacy(raw: String): List<String> =
         raw.split('\n', ',', ' ', '，').map { it.trim().removePrefix("@") }.filter { it.matches(handlePattern) }
             .distinctBy { it.lowercase() }
 
     private fun storedSource(platform: String, accounts: String): ResolvedSource? {
-        val handles = decodeAccounts(accounts)
+        val handles = decodeAccountsLegacy(accounts)
         if (platform == "park") {
             val key = accounts.lineSequence().map { it.trim() }.firstOrNull { it.isNotBlank() }.orEmpty()
             if (key.isBlank()) return null

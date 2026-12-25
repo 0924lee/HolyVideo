@@ -1,11 +1,20 @@
 package com.holyvideo.app.plugin
 
+import com.holyvideo.app.business.HostBusinessNative
+import com.holyvideo.app.business.HostBusinessResult
+import com.holyvideo.app.business.expectStringValue
+import com.holyvideo.app.business.strictMap
 import com.holyvideo.app.cms.CmsPayload
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.util.Base64
 import java.util.zip.GZIPInputStream
 import java.util.zip.GZIPOutputStream
+import com.holyvideo.app.business.HostBusinessCaller
 
 /**
  * Offline wrapper for one plugin package.
@@ -19,20 +28,62 @@ object ShareCode {
 
     fun matches(text: String): Boolean = text.trim().startsWith(PREFIX)
 
-    fun encode(json: String): String {
+    fun encode(json: String, caller: HostBusinessCaller = HostBusinessNative): String {
+        when (val result = caller.call("share.encode", buildJsonObject { put("json", json) })) {
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("share.encode") { expectStringValue(it, "share.encode") }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
+            is HostBusinessResult.Failure -> if (result.kind == "pluginInput") {
+                throw PluginInputException(result.message, result.message)
+            }
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return encodeLegacy(json)
+    }
+
+    internal fun encodeLegacy(json: String): String {
         val gzipped = ByteArrayOutputStream()
         GZIPOutputStream(gzipped).use { it.write(json.toByteArray(Charsets.UTF_8)) }
         val body = Base64.getUrlEncoder().withoutPadding().encodeToString(gzipped.toByteArray())
         return PREFIX + body
     }
 
-    fun decode(text: String): String {
-        val trimmed = text.trim()
-        val body = if (trimmed.startsWith(PREFIX)) trimmed.removePrefix(PREFIX).trim() else trimmed
-        return decodeBody(body)
+    fun decode(text: String, caller: HostBusinessCaller = HostBusinessNative): String {
+        when (val result = caller.call("share.decode", buildJsonObject { put("text", text) })) {
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("share.decode") { expectStringValue(it, "share.decode") }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
+            is HostBusinessResult.Failure -> if (result.kind == "pluginInput") {
+                throw PluginInputException(result.message, result.message)
+            }
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return decodeLegacy(text)
     }
 
-    fun decodeBody(body: String): String {
+    internal fun decodeLegacy(text: String): String {
+        val trimmed = text.trim()
+        val body = if (trimmed.startsWith(PREFIX)) trimmed.removePrefix(PREFIX).trim() else trimmed
+        return decodeBodyLegacy(body)
+    }
+
+    fun decodeBody(body: String, caller: HostBusinessCaller = HostBusinessNative): String {
+        when (val result = caller.call("share.decodeBody", buildJsonObject { put("body", body) })) {
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("share.decodeBody") { expectStringValue(it, "share.decodeBody") }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
+            is HostBusinessResult.Failure -> if (result.kind == "pluginInput") {
+                throw PluginInputException(result.message, result.message)
+            }
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return decodeBodyLegacy(body)
+    }
+
+    internal fun decodeBodyLegacy(body: String): String {
         val compact = body.filter { !it.isWhitespace() }
         if (compact.isEmpty()) throw PluginInputException("分享码是空的。")
         if (compact.length > MAX_BODY_CHARS) throw PluginInputException("分享码太长。")

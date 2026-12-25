@@ -1,5 +1,10 @@
 package com.holyvideo.app.xcollect
 
+import com.holyvideo.app.business.HostBusinessNative
+import com.holyvideo.app.business.HostBusinessResult
+import com.holyvideo.app.business.rawPostJson
+import com.holyvideo.app.business.strictMap
+import com.holyvideo.app.business.toXCatalogDraft
 import com.holyvideo.app.catalog.SourceVariant
 import com.holyvideo.app.catalog.SourceVariants
 import com.holyvideo.app.catalog.formatClock
@@ -17,6 +22,7 @@ import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import com.holyvideo.app.business.HostBusinessCaller
 
 internal data class XCatalogDraft(
     val json: String,
@@ -38,6 +44,45 @@ internal object XCatalogWriter {
     private val pretty = Json { prettyPrint = true }
 
     fun build(
+        rawPosts: List<XRawPost>,
+        account: String,
+        ownerId: String,
+        collectedAt: Instant,
+        includeRetweets: Boolean,
+        skipReplies: Boolean,
+        keepForeignVideos: Boolean = false,
+        splitAfter: Int = 400, caller: HostBusinessCaller = HostBusinessNative
+    ): XCatalogDraft {
+        when (val result = caller.call("xCatalogWriter.build", buildJsonObject {
+            put("rawPosts", buildJsonArray { rawPosts.forEach { add(rawPostJson(it)) } })
+            put("account", account)
+            put("ownerId", ownerId)
+            put("collectedAtEpochMs", collectedAt.toEpochMilli())
+            put("includeRetweets", includeRetweets)
+            put("skipReplies", skipReplies)
+            put("keepForeignVideos", keepForeignVideos)
+            put("splitAfter", splitAfter)
+        })) {
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("xCatalogWriter.build") { toXCatalogDraft(it) }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
+            is HostBusinessResult.Failure -> Unit
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return buildLegacy(
+            rawPosts,
+            account,
+            ownerId,
+            collectedAt,
+            includeRetweets,
+            skipReplies,
+            keepForeignVideos,
+            splitAfter,
+        )
+    }
+
+    internal fun buildLegacy(
         rawPosts: List<XRawPost>,
         account: String,
         ownerId: String,
@@ -67,7 +112,7 @@ internal object XCatalogWriter {
             }
             val caption = raw.caption.replace(Regex("\\s+"), " ").trim()
             val tags = raw.hashtags.joinToString(" ") { "#$it" }
-            if (XSafety.disallowed(caption, tags)) {
+            if (XSafety.disallowedLegacy(caption, tags)) {
                 skippedSafety++
                 safetyIds += raw.id
                 continue
@@ -123,7 +168,7 @@ internal object XCatalogWriter {
     }
 
     private fun rank(raw: com.holyvideo.app.xcollect.XRawVideo): BuiltVideo? {
-        val ranked = SourceVariants.normalize(raw.variants, "", 0, 0, 0).toMutableList()
+        val ranked = SourceVariants.normalizeLegacy(raw.variants, "", 0, 0, 0).toMutableList()
         if (ranked.isEmpty()) return null
         val best = ranked[0]
         if ((best.width <= 0 || best.height <= 0) && raw.width > 0 && raw.height > 0) {
@@ -131,7 +176,7 @@ internal object XCatalogWriter {
         }
         val labeled = ranked.map { variant ->
             val label = if (variant.width > 0 && variant.height > 0) {
-                SourceVariants.cleanLabel("${minOf(variant.width, variant.height)}p")
+                SourceVariants.cleanLabelLegacy("${minOf(variant.width, variant.height)}p")
             } else {
                 ""
             }

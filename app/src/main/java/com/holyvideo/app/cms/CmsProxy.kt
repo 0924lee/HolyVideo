@@ -1,5 +1,18 @@
 package com.holyvideo.app.cms
 
+import com.holyvideo.app.business.HostBusinessCaller
+import com.holyvideo.app.business.HostBusinessNative
+import com.holyvideo.app.business.HostBusinessResult
+import com.holyvideo.app.business.expectIntValue
+import com.holyvideo.app.business.expectJsonObject
+import com.holyvideo.app.business.expectStringValue
+import com.holyvideo.app.business.invalidShape
+import com.holyvideo.app.business.objInt
+import com.holyvideo.app.business.objString
+import com.holyvideo.app.business.strictMap
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import java.net.InetSocketAddress
 import java.net.Proxy
 import java.net.ProxySelector
@@ -37,6 +50,56 @@ object CmsProxy {
     }
 
     internal fun decide(
+        https: Boolean,
+        socksHost: String,
+        socksPort: Int,
+        httpHost: String,
+        httpPort: Int,
+        httpsHost: String,
+        httpsPort: Int,
+        selected: List<Proxy>,
+        caller: HostBusinessCaller = HostBusinessNative,
+    ): CmsProxyChoice {
+        when (val result = caller.call("cmsProxy.decide", buildJsonObject {
+            put("https", https)
+            put("socksHost", socksHost)
+            put("socksPort", socksPort)
+            put("httpHost", httpHost)
+            put("httpPort", httpPort)
+            put("httpsHost", httpsHost)
+            put("httpsPort", httpsPort)
+            put("selected", buildJsonArray {
+                selected.forEach { proxy ->
+                    val address = proxy.address() as? InetSocketAddress
+                    add(buildJsonObject {
+                        put("type", proxy.type().name.lowercase())
+                        put("hasAddress", address != null)
+                        put("host", address?.hostString?.trim().orEmpty())
+                        put("port", address?.port ?: 0)
+                    })
+                }
+            })
+        })) {
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("cmsProxy.decide") { data ->
+                    val obj = expectJsonObject(data, "cmsProxy.decide")
+                    val what = "cmsProxy.decide"
+                    val kind = objString(obj, "kind", what)
+                    if (kind != "none" && kind != "socks" && kind != "http") invalidShape("$what.kind=$kind")
+                    val host = objString(obj, "host", what)
+                    val port = objInt(obj, "port", what)
+                    if (kind != "none" && (host.isBlank() || port !in 1..65535)) invalidShape("$what 代理地址无效")
+                    CmsProxyChoice(kind, host, port)
+                }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
+            is HostBusinessResult.Failure -> Unit
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return decideLegacy(https, socksHost, socksPort, httpHost, httpPort, httpsHost, httpsPort, selected)
+    }
+
+    internal fun decideLegacy(
         https: Boolean,
         socksHost: String,
         socksPort: Int,

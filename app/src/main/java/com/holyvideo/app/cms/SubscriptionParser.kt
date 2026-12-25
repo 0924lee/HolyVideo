@@ -1,11 +1,22 @@
 package com.holyvideo.app.cms
 
+import com.holyvideo.app.business.HostBusinessNative
+import com.holyvideo.app.business.HostBusinessResult
+import com.holyvideo.app.business.expectBooleanValue
+import com.holyvideo.app.business.strictMap
+import com.holyvideo.app.business.toSubscriptionDraft
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import com.holyvideo.app.business.HostBusinessCaller
 
 data class SubscriptionSite(
     val key: String,
@@ -37,13 +48,42 @@ object SubscriptionParser {
 
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
-    fun looksLike(text: String): Boolean {
+    fun looksLike(text: String, caller: HostBusinessCaller = HostBusinessNative): Boolean {
+        when (val result = caller.call("subscription.looksLike", buildJsonObject { put("text", text) })) {
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("subscription.looksLike") {
+                    expectBooleanValue(it, "subscription.looksLike")
+                }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
+            is HostBusinessResult.Failure -> Unit
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return looksLikeLegacy(text)
+    }
+
+    internal fun looksLikeLegacy(text: String): Boolean {
         val root = parseObject(text) ?: return false
         if (root["api_site"] is JsonObject) return true
         return root["sites"] is JsonArray
     }
 
-    fun parse(text: String, allowHttp: Boolean = false): SubscriptionDraft {
+    fun parse(text: String, allowHttp: Boolean = false, caller: HostBusinessCaller = HostBusinessNative): SubscriptionDraft {
+        when (val result = caller.call("subscription.parse", buildJsonObject {
+            put("text", text)
+            put("allowHttp", allowHttp)
+        })) {
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("subscription.parse") { toSubscriptionDraft(it) }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
+            is HostBusinessResult.Failure -> Unit
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return parseLegacy(text, allowHttp)
+    }
+
+    internal fun parseLegacy(text: String, allowHttp: Boolean = false): SubscriptionDraft {
         val root = parseObject(text) ?: return SubscriptionDraft(emptyList(), 0, 0, 0, 0, emptySet(), listOf(text))
         val found = linkedMapOf<String, Pending>()
         val listed = linkedSetOf<String>()
@@ -104,9 +144,24 @@ object SubscriptionParser {
         return SubscriptionDraft(items, httpSkipped, deduped, rejected, overLimit, listed, listOf(text))
     }
 
-    fun merge(texts: List<String>, allowHttp: Boolean = false): SubscriptionDraft {
+    fun merge(texts: List<String>, allowHttp: Boolean = false, caller: HostBusinessCaller = HostBusinessNative): SubscriptionDraft {
+        when (val result = caller.call("subscription.merge", buildJsonObject {
+            put("texts", buildJsonArray { texts.forEach { add(JsonPrimitive(it)) } })
+            put("allowHttp", allowHttp)
+        })) {
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("subscription.merge") { toSubscriptionDraft(it) }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
+            is HostBusinessResult.Failure -> Unit
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return mergeLegacy(texts, allowHttp)
+    }
+
+    internal fun mergeLegacy(texts: List<String>, allowHttp: Boolean = false): SubscriptionDraft {
         if (texts.isEmpty()) return SubscriptionDraft(emptyList(), 0, 0, 0, 0)
-        val combined = texts.map { parse(it, allowHttp) }
+        val combined = texts.map { parseLegacy(it, allowHttp) }
         val seen = linkedMapOf<String, SubscriptionSite>()
         var deduped = 0
         combined.forEach { draft ->

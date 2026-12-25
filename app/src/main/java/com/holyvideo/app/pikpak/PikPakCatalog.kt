@@ -1,13 +1,27 @@
 package com.holyvideo.app.pikpak
 
+import com.holyvideo.app.business.HostBusinessNative
+import com.holyvideo.app.business.HostBusinessResult
+import com.holyvideo.app.business.expectIntValue
+import com.holyvideo.app.business.expectJsonArray
+import com.holyvideo.app.business.expectStringValue
+import com.holyvideo.app.business.invalidShape
+import com.holyvideo.app.business.pikPakDraftJson
+import com.holyvideo.app.business.pikPakNodeJson
+import com.holyvideo.app.business.pikPakQualityJson
+import com.holyvideo.app.business.strictMap
+import com.holyvideo.app.business.toPikPakQuality
+import com.holyvideo.app.business.toSourceVariant
 import com.holyvideo.app.catalog.QualityTier
 import com.holyvideo.app.catalog.SourceVariant
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlin.math.abs
+import com.holyvideo.app.business.HostBusinessCaller
 
 data class PikPakCollectResult(
     val json: String,
@@ -22,6 +36,30 @@ data class PikPakCollectResult(
 
 object PikPakCatalog {
     fun document(
+        title: String,
+        accountId: String,
+        folderId: String,
+        folderPath: String,
+        videos: List<PikPakNode>, caller: HostBusinessCaller = HostBusinessNative
+    ): String {
+        when (val result = caller.call("pikpak.document", buildJsonObject {
+            put("title", title)
+            put("accountId", accountId)
+            put("folderId", folderId)
+            put("folderPath", folderPath)
+            put("videos", buildJsonArray { videos.forEach { add(pikPakNodeJson(it)) } })
+        })) {
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("pikpak.document") { expectStringValue(it, "pikpak.document") }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
+            is HostBusinessResult.Failure -> Unit
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return documentLegacy(title, accountId, folderId, folderPath, videos)
+    }
+
+    internal fun documentLegacy(
         title: String,
         accountId: String,
         folderId: String,
@@ -154,7 +192,53 @@ object PikPakQualities {
         .thenByDescending { it.bitRate }
         .thenByDescending { it.original }
 
-    fun select(options: List<PikPakQuality>, tier: QualityTier): PikPakQuality? {
+    fun select(
+        options: List<PikPakQuality>,
+        tier: QualityTier,
+        caller: HostBusinessCaller = HostBusinessNative,
+    ): PikPakQuality? {
+        when (val result = pickIndexWithStatus("pikpakQualities.select", options, tier, caller = caller)) {
+            is PickResult.Found -> return result.quality
+            PickResult.NullResult -> return null
+            PickResult.Fallback -> Unit
+        }
+        return selectLegacy(options, tier)
+    }
+
+    private sealed interface PickResult {
+        data class Found(val quality: PikPakQuality?) : PickResult
+        data object NullResult : PickResult
+        data object Fallback : PickResult
+    }
+
+    private fun pickIndexWithStatus(op: String, options: List<PikPakQuality>, tier: QualityTier, startedUrl: String? = null, caller: HostBusinessCaller = HostBusinessNative): PickResult {
+        val payload = buildJsonObject {
+            put("options", buildJsonArray { options.forEach { add(pikPakQualityJson(it)) } })
+            put("tierKind", tier.kind)
+            put("tierValue", tier.value)
+            if (op == "pikpakQualities.shown") {
+                put("startedUrl", startedUrl?.let(::JsonPrimitive) ?: JsonNull)
+            }
+        }
+        return when (val result = caller.call(op, payload)) {
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap(op) { data ->
+                    if (data is JsonNull) {
+                        null
+                    } else {
+                        val index = expectIntValue(data, op)
+                        if (index !in options.indices) invalidShape("$op 索引=$index")
+                        options[index]
+                    }
+                }
+                if (mapped.isSuccess) PickResult.Found(mapped.getOrThrow()) else PickResult.Fallback
+            }
+            is HostBusinessResult.Failure -> PickResult.Fallback
+            HostBusinessResult.Unavailable -> PickResult.Fallback
+        }
+    }
+
+    internal fun selectLegacy(options: List<PikPakQuality>, tier: QualityTier): PikPakQuality? {
         if (options.isEmpty()) return null
         val ranked = options.sortedWith(rank)
         if (tier.kind == QualityTier.MAX || tier.value <= 0) return ranked.first()
@@ -183,19 +267,67 @@ object PikPakQualities {
      * rank another one first; that one is used only after the user picks it or
      * on the next open.
      */
-    fun shown(options: List<PikPakQuality>, tier: QualityTier, startedUrl: String?): PikPakQuality? {
+    fun shown(
+        options: List<PikPakQuality>,
+        tier: QualityTier,
+        startedUrl: String?,
+        caller: HostBusinessCaller = HostBusinessNative,
+    ): PikPakQuality? {
+        when (val result = pickIndexWithStatus("pikpakQualities.shown", options, tier, startedUrl, caller)) {
+            is PickResult.Found -> return result.quality
+            PickResult.NullResult -> return null
+            PickResult.Fallback -> Unit
+        }
+        return shownLegacy(options, tier, startedUrl)
+    }
+
+    internal fun shownLegacy(options: List<PikPakQuality>, tier: QualityTier, startedUrl: String?): PikPakQuality? {
         val started = startedUrl?.let { PikPakPlayback.parse(it) }
         if (started != null) {
             options.firstOrNull { it.mediaId == started.third }?.let { return it }
         }
-        return select(options, tier)
+        return selectLegacy(options, tier)
     }
 
-    fun asVariants(gcid: String, fileId: String, options: List<PikPakQuality>): List<SourceVariant> {
+    fun asVariants(gcid: String, fileId: String, options: List<PikPakQuality>, caller: HostBusinessCaller = HostBusinessNative): List<SourceVariant> {
+        when (val result = caller.call("pikpakQualities.asVariants", buildJsonObject {
+            put("gcid", gcid)
+            put("fileId", fileId)
+            put("options", buildJsonArray { options.forEach { add(pikPakQualityJson(it)) } })
+        })) {
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("pikpakQualities.asVariants") { data ->
+                    expectJsonArray(data, "pikpakQualities.asVariants").map { toSourceVariant(it) }
+                }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
+            is HostBusinessResult.Failure -> Unit
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return asVariantsLegacy(gcid, fileId, options)
+    }
+
+    internal fun asVariantsLegacy(gcid: String, fileId: String, options: List<PikPakQuality>): List<SourceVariant> {
         return options.map { it.variant(gcid, fileId) }
     }
 
-    fun compact(option: PikPakQuality): String {
+    fun compact(option: PikPakQuality, caller: HostBusinessCaller = HostBusinessNative): String {
+        when (val result = caller.call("pikpakQualities.compact", buildJsonObject {
+            put("option", pikPakQualityJson(option))
+        })) {
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("pikpakQualities.compact") {
+                    expectStringValue(it, "pikpakQualities.compact")
+                }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
+            is HostBusinessResult.Failure -> Unit
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return compactLegacy(option)
+    }
+
+    internal fun compactLegacy(option: PikPakQuality): String {
         if (option.shortSide > 0 && !option.original) return "${option.shortSide}p"
         if (option.original && option.shortSide > 0) return "原文件 ${option.shortSide}p"
         if (option.label.isNotBlank()) return option.label
@@ -206,9 +338,42 @@ object PikPakQualities {
      * The line under the quality button. 「原文件 1080P」 shows as the
      * resolution alone. A bare 「原文件」 and transcode names stay as they are.
      */
-    fun playingLabel(option: PikPakQuality): String = stripOriginalResolution(compact(option))
+    fun playingLabel(option: PikPakQuality, caller: HostBusinessCaller = HostBusinessNative): String {
+        when (val result = caller.call("pikpakQualities.playingLabel", buildJsonObject {
+            put("option", pikPakQualityJson(option))
+        })) {
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("pikpakQualities.playingLabel") {
+                    expectStringValue(it, "pikpakQualities.playingLabel")
+                }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
+            is HostBusinessResult.Failure -> Unit
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return playingLabelLegacy(option)
+    }
 
-    fun stripOriginalResolution(label: String): String {
+    internal fun playingLabelLegacy(option: PikPakQuality): String =
+        stripOriginalResolutionLegacy(compactLegacy(option))
+
+    fun stripOriginalResolution(label: String, caller: HostBusinessCaller = HostBusinessNative): String {
+        when (val result = caller.call("pikpakQualities.stripOriginalResolution", buildJsonObject {
+            put("label", label)
+        })) {
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("pikpakQualities.stripOriginalResolution") {
+                    expectStringValue(it, "pikpakQualities.stripOriginalResolution")
+                }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
+            is HostBusinessResult.Failure -> Unit
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return stripOriginalResolutionLegacy(label)
+    }
+
+    internal fun stripOriginalResolutionLegacy(label: String): String {
         val match = Regex("""^原文件\s+(\d{3,4}[pP])$""").matchEntire(label.trim()) ?: return label
         return match.groupValues[1]
     }
@@ -217,7 +382,23 @@ object PikPakQualities {
      * Only rows the API actually returned. A missing 720p is not added.
      * [includeUnlinked] is for tests that already decided a row is real.
      */
-    fun fromDrafts(drafts: List<PikPakVariantDraft>): List<PikPakQuality> {
+    fun fromDrafts(drafts: List<PikPakVariantDraft>, caller: HostBusinessCaller = HostBusinessNative): List<PikPakQuality> {
+        when (val result = caller.call("pikpakQualities.fromDrafts", buildJsonObject {
+            put("drafts", buildJsonArray { drafts.forEach { add(pikPakDraftJson(it)) } })
+        })) {
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("pikpakQualities.fromDrafts") { data ->
+                    expectJsonArray(data, "pikpakQualities.fromDrafts").map { toPikPakQuality(it) }
+                }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
+            is HostBusinessResult.Failure -> Unit
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return fromDraftsLegacy(drafts)
+    }
+
+    internal fun fromDraftsLegacy(drafts: List<PikPakVariantDraft>): List<PikPakQuality> {
         val merged = linkedMapOf<String, PikPakQuality>()
         for (draft in drafts) {
             val key = draft.mediaId?.ifBlank { null } ?: "origin"

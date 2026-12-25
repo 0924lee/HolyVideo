@@ -1,8 +1,20 @@
 package com.holyvideo.app.plugin
 
+import com.holyvideo.app.business.HostBusinessNative
+import com.holyvideo.app.business.HostBusinessResult
+import com.holyvideo.app.business.expectBooleanValue
+import com.holyvideo.app.business.strictMap
+import com.holyvideo.app.business.toPluginBundle
+import com.holyvideo.app.business.toPluginDocument
 import com.holyvideo.app.cms.ApiClass
 import com.holyvideo.app.cms.CmsUrls
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -10,6 +22,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
+import com.holyvideo.app.business.HostBusinessCaller
 
 data class PluginChip(val id: String, val label: String, val sorts: List<PluginSort> = emptyList())
 
@@ -156,12 +169,40 @@ object PluginPreview {
 object PluginPackageParser {
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
-    fun looksLikePackage(text: String): Boolean {
+    fun looksLikePackage(text: String, caller: HostBusinessCaller = HostBusinessNative): Boolean {
+        when (val result = caller.call("pluginPackage.looksLikePackage", buildJsonObject { put("text", text) })) {
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("pluginPackage.looksLikePackage") {
+                    expectBooleanValue(it, "pluginPackage.looksLikePackage")
+                }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
+            is HostBusinessResult.Failure -> Unit
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return looksLikePackageLegacy(text)
+    }
+
+    internal fun looksLikePackageLegacy(text: String): Boolean {
         val root = parseObject(text) ?: return false
         return hasPackageKeys(root)
     }
 
-    fun parse(text: String): PluginDocument {
+    fun parse(text: String, caller: HostBusinessCaller = HostBusinessNative): PluginDocument {
+        when (val result = caller.call("pluginPackage.parse", buildJsonObject { put("text", text) })) {
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("pluginPackage.parse") { toPluginDocument(it) }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
+            is HostBusinessResult.Failure -> if (result.kind == "pluginInput") {
+                throw PluginInputException(result.message, result.message)
+            }
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return parseLegacy(text)
+    }
+
+    internal fun parseLegacy(text: String): PluginDocument {
         val body = text.removePrefix("\uFEFF").trim()
         val root = parseObject(body) ?: throw PluginInputException("插件包不是 JSON。")
         if (!hasPackageKeys(root)) throw PluginInputException("这不是插件包。")
@@ -245,7 +286,21 @@ object PluginPackageParser {
         return true
     }
 
-    fun looksLikeBundle(text: String): Boolean {
+    fun looksLikeBundle(text: String, caller: HostBusinessCaller = HostBusinessNative): Boolean {
+        when (val result = caller.call("pluginPackage.looksLikeBundle", buildJsonObject { put("text", text) })) {
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("pluginPackage.looksLikeBundle") {
+                    expectBooleanValue(it, "pluginPackage.looksLikeBundle")
+                }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
+            is HostBusinessResult.Failure -> Unit
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return looksLikeBundleLegacy(text)
+    }
+
+    internal fun looksLikeBundleLegacy(text: String): Boolean {
         val root = parseObject(text) ?: return false
         return root.containsKey("bundleVersion") && root["sources"] is JsonArray
     }
@@ -254,10 +309,24 @@ object PluginPackageParser {
      * Expands a plaza-style bundle. Sources that fail to parse are skipped;
      * at least one valid plugin is required.
      */
-    fun parseBundle(text: String): Pair<List<PluginDocument>, List<String>> {
+    fun parseBundle(text: String, caller: HostBusinessCaller = HostBusinessNative): Pair<List<PluginDocument>, List<String>> {
+        when (val result = caller.call("pluginPackage.parseBundle", buildJsonObject { put("text", text) })) {
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("pluginPackage.parseBundle") { toPluginBundle(it) }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
+            is HostBusinessResult.Failure -> if (result.kind == "pluginInput") {
+                throw PluginInputException(result.message, result.message)
+            }
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return parseBundleLegacy(text)
+    }
+
+    internal fun parseBundleLegacy(text: String): Pair<List<PluginDocument>, List<String>> {
         val body = text.removePrefix("﻿").trim()
         val root = parseObject(body) ?: throw PluginInputException("合集不是 JSON。")
-        if (!looksLikeBundle(body)) throw PluginInputException("这不是插件合集。")
+        if (!looksLikeBundleLegacy(body)) throw PluginInputException("这不是插件合集。")
         if (!schemaOne(root["bundleVersion"])) throw PluginInputException("只接受合集版本 1。")
         val sources = root["sources"] as? JsonArray ?: throw PluginInputException("合集里没有源。")
         if (sources.isEmpty()) throw PluginInputException("合集里没有源。")
@@ -271,7 +340,7 @@ object PluginPackageParser {
             }
             val label = bundleSourceLabel(obj, index)
             try {
-                documents += parse(obj.toString())
+                documents += parseLegacy(obj.toString())
             } catch (error: PluginInputException) {
                 skipped += "$label：${error.message ?: "无法解析"}"
             }

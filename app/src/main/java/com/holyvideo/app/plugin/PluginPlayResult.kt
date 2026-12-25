@@ -1,14 +1,25 @@
 package com.holyvideo.app.plugin
 
+import com.holyvideo.app.business.HostBusinessNative
+import com.holyvideo.app.business.HostBusinessResult
+import com.holyvideo.app.business.strictMap
+import com.holyvideo.app.business.toNativePlayOutput
 import com.holyvideo.app.cms.CmsClearKey
 import com.holyvideo.app.cms.CmsHeaderPolicy
 import com.holyvideo.app.cms.CmsPlayDecrypt
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import java.util.UUID
+import com.holyvideo.app.business.HostBusinessCaller
 
 /** One plugin-declared playback rung. */
 data class PluginPlayQuality(
@@ -34,7 +45,31 @@ data class PluginPlayResult(
 )
 
 object PluginPlayInfo {
-    fun parse(text: String, sourceId: String = ""): PluginPlayResult {
+    fun parse(text: String, sourceId: String = "", caller: HostBusinessCaller = HostBusinessNative): PluginPlayResult {
+        val owner = sourceId.ifBlank { "play" }
+        val scopeSeed = UUID.randomUUID().toString().replace("-", "").take(16)
+        when (val outcome = caller.call("pluginPlay.parse", buildJsonObject {
+            put("text", text)
+            put("sourceId", sourceId)
+            put("scopeSeed", scopeSeed)
+        })) {
+            is HostBusinessResult.Success -> {
+                val mapped = outcome.strictMap("pluginPlay.parse") { toNativePlayOutput(it) }
+                if (mapped.isSuccess) {
+                    val output = mapped.getOrThrow()
+                    output.entries.forEach { entry ->
+                        PluginInlinePlaylists.putRaw(owner, entry.url, entry.body, entry.contentType)
+                    }
+                    return output.result
+                }
+            }
+            is HostBusinessResult.Failure -> Unit
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return parseLegacy(text, sourceId)
+    }
+
+    internal fun parseLegacy(text: String, sourceId: String = ""): PluginPlayResult {
         val root = objectOf(text)
         val data = (root["data"] as? JsonObject) ?: root
         val streams = data["streams"] as? JsonObject
@@ -98,7 +133,7 @@ object PluginPlayInfo {
             registered[key]?.let { return it }
             // A blank or non-HTTPS base is allowed (HGhubX register_inline_playlist).
             val inlineUrl = runCatching {
-                PluginInlinePlaylists.register(owner, text, cleanBase.ifBlank { null }, children)
+                PluginInlinePlaylists.registerLegacy(owner, text, cleanBase.ifBlank { null }, children)
             }.getOrNull() ?: return null
             registered[key] = inlineUrl
             return inlineUrl

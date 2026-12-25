@@ -1,8 +1,26 @@
 package com.holyvideo.app.cms
 
 import android.content.Context
+import com.holyvideo.app.business.HostBusinessNative
+import com.holyvideo.app.business.HostBusinessResult
+import com.holyvideo.app.business.expectBooleanValue
+import com.holyvideo.app.business.expectIntValue
+import com.holyvideo.app.business.expectJsonArray
+import com.holyvideo.app.business.expectJsonObject
+import com.holyvideo.app.business.expectStringValue
+import com.holyvideo.app.business.invalidShape
+import com.holyvideo.app.business.objBool
+import com.holyvideo.app.business.objInt
+import com.holyvideo.app.business.objString
+import com.holyvideo.app.business.requiredField
+import com.holyvideo.app.business.strictMap
 import com.holyvideo.app.plugin.PluginPlayResult
 import com.holyvideo.app.plugin.PluginRepository
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
@@ -10,6 +28,7 @@ import java.util.concurrent.TimeoutException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import com.holyvideo.app.business.HostBusinessCaller
 
 /**
  * Process-wide play-URL + media-head warm for CMS / plugin playback.
@@ -47,24 +66,63 @@ internal object CmsPlayPreheat {
 
     fun peek(key: String): PluginPlayResult? = resolved[key]
 
-    fun put(key: String, play: PluginPlayResult) {
+    fun put(key: String, play: PluginPlayResult, caller: HostBusinessCaller = HostBusinessNative) {
         if (key.isBlank() || play.url.isBlank()) return
         resolved[key] = play
-        rememberCacheKey(key, play.url)
+        rememberCacheKey(key, play.url, caller)
         while (resolved.size > 24) {
             val victim = resolved.keys.firstOrNull { it != key } ?: break
             resolved.remove(victim)
         }
     }
 
-    private fun rememberCacheKey(key: String, url: String) {
+    internal data class CacheKeyParts(
+        val catalogId: String,
+        val vodId: String,
+        val lineIndex: Int,
+        val episodeIndex: Int,
+    )
+
+    private fun rememberCacheKey(key: String, url: String, caller: HostBusinessCaller = HostBusinessNative) {
+        when (val result = caller.call("cmsPlayPreheat.parseCacheKey", buildJsonObject {
+            put("key", key)
+        })) {
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("cmsPlayPreheat.parseCacheKey") { data ->
+                    if (data is JsonNull) {
+                        null
+                    } else {
+                        val obj = expectJsonObject(data, "cmsPlayPreheat.parseCacheKey")
+                        val what = "cmsPlayPreheat.parseCacheKey"
+                        CacheKeyParts(
+                            catalogId = objString(obj, "catalogId", what),
+                            vodId = objString(obj, "vodId", what),
+                            lineIndex = objInt(obj, "lineIndex", what),
+                            episodeIndex = objInt(obj, "episodeIndex", what),
+                        )
+                    }
+                }
+                if (mapped.isSuccess) {
+                    mapped.getOrNull()?.let {
+                        CmsPlayCacheKey.rememberEpisode(url, it.catalogId, it.vodId, it.lineIndex, it.episodeIndex)
+                    }
+                    return
+                }
+            }
+            is HostBusinessResult.Failure -> Unit
+            HostBusinessResult.Unavailable -> Unit
+        }
+        rememberCacheKeyLegacy(key, url)
+    }
+
+    internal fun rememberCacheKeyLegacy(key: String, url: String) {
         val parts = key.split('\u0000')
         if (parts.size < 5) return
         val catalogId = parts[0]
         val vodId = parts[1]
         val lineIndex = parts[2].toIntOrNull() ?: return
         val episodeIndex = parts[3].toIntOrNull() ?: return
-        CmsPlayCacheKey.rememberEpisode(url, catalogId, vodId, lineIndex, episodeIndex)
+        CmsPlayCacheKey.rememberEpisodeLegacy(url, catalogId, vodId, lineIndex, episodeIndex)
     }
 
     fun forget(key: String) {
@@ -308,7 +366,166 @@ internal object CmsPlayPreheat {
         }
     }
 
+    internal data class WarmHeader(val name: String, val value: String)
+
+    internal data class WarmPlan(
+        val headers: List<WarmHeader>,
+        val useBrowser: Boolean,
+        val mode: String,
+    )
+
+    private fun headerArray(entries: Collection<Map.Entry<String, String>>) = buildJsonArray {
+        entries.forEach { (name, value) ->
+            add(buildJsonObject {
+                put("name", name)
+                put("value", value)
+            })
+        }
+    }
+
+    internal fun warmPlan(play: PluginPlayResult, apiOrigin: String, attachSite: Boolean, caller: HostBusinessCaller = HostBusinessNative): WarmPlan? {
+        val payload = buildJsonObject {
+            put("url", play.url)
+            val decrypt = play.decrypt
+            put("decryptKind", if (decrypt != null) JsonPrimitive(decrypt.kind) else JsonNull)
+            put("decryptKeySize", decrypt?.key?.size ?: 0)
+            put("apiOrigin", apiOrigin)
+            put("attachSite", attachSite)
+            put("extraHeaders", headerArray(CmsPlayHeaders.extra(play.url).entries))
+            put("playHeaders", headerArray(play.headers.entries))
+        }
+        return when (val result = caller.call("cmsPlayPreheat.planWarm", payload)) {
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("cmsPlayPreheat.planWarm") { data ->
+                    val obj = expectJsonObject(data, "cmsPlayPreheat.planWarm")
+                    val what = "cmsPlayPreheat.planWarm"
+                    val headers = expectJsonArray(requiredField(obj, "headers", what), "$what.headers")
+                        .mapIndexed { index, row ->
+                            val item = expectJsonObject(row, "$what.headers[$index]")
+                            val rowWhat = "$what.headers[$index]"
+                            WarmHeader(
+                                name = objString(item, "name", rowWhat),
+                                value = objString(item, "value", rowWhat),
+                            )
+                        }
+                    val useBrowser = objBool(obj, "useBrowser", what)
+                    val mode = objString(obj, "mode", what)
+                    if (mode !in setOf("cenc", "hls", "hlsAndHead", "head", "skip")) {
+                        invalidShape("$what.mode=$mode")
+                    }
+                    val decrypt = play.decrypt?.takeIf { it.isMp4Cenc && it.key.size == 16 }
+                    if (decrypt != null && mode != "cenc") invalidShape("$what.mode 与解密结果不符")
+                    if (decrypt == null && mode == "cenc") invalidShape("$what.mode=cenc 缺少解密参数")
+                    if (useBrowser && (!attachSite || !apiOrigin.startsWith("https://"))) {
+                        invalidShape("$what.useBrowser 不允许")
+                    }
+                    WarmPlan(headers, useBrowser, mode)
+                }
+                mapped.getOrNull()
+            }
+            is HostBusinessResult.Failure -> null
+            HostBusinessResult.Unavailable -> null
+        }
+    }
+
+    internal fun warmPlanLegacy(play: PluginPlayResult, apiOrigin: String, attachSite: Boolean): WarmPlan {
+        val headers = linkedMapOf<String, String>()
+        CmsPlayHeaders.extra(play.url).forEach { (key, value) ->
+            if (key.equals("Range", true) || key.equals("Host", true)) return@forEach
+            if (value.isBlank()) return@forEach
+            headers[key] = value
+        }
+        play.headers.forEach { (key, value) ->
+            if (key.equals("Range", true) || key.equals("Host", true)) return@forEach
+            if (value.isBlank()) return@forEach
+            headers[key] = value
+        }
+        val browser = attachSite &&
+            apiOrigin.startsWith("https://") &&
+            !CmsHeaderPolicy.forbidden(apiOrigin)
+        val decrypt = play.decrypt?.takeIf { it.isMp4Cenc && it.key.size == 16 }
+        val kind = CmsContentSniffer.classify(play.url)
+        val http = play.url.startsWith("http://") || play.url.startsWith("https://")
+        val mode = when {
+            decrypt != null -> "cenc"
+            kind == CmsMediaKind.Hls -> if (http) "hls" else "skip"
+            kind == CmsMediaKind.Unknown -> if (http) "hlsAndHead" else "skip"
+            kind == CmsMediaKind.Progressive -> if (http) "head" else "skip"
+            else -> "skip"
+        }
+        return WarmPlan(headers.map { WarmHeader(it.key, it.value) }, browser, mode)
+    }
+
     private fun warmMediaUnlocked(
+        appContext: Context,
+        apiOrigin: String,
+        attachSite: Boolean,
+        play: PluginPlayResult,
+        cancelIf: () -> Boolean = { false },
+    ) {
+        if (playerOwns(play.url) || cancelIf()) return
+        val plan = warmPlan(play, apiOrigin, attachSite)
+        if (plan != null) {
+            warmMediaWithPlan(appContext, apiOrigin, attachSite, play, plan, cancelIf)
+            return
+        }
+        warmMediaUnlockedLegacy(appContext, apiOrigin, attachSite, play, cancelIf)
+    }
+
+    private fun warmMediaWithPlan(
+        appContext: Context,
+        apiOrigin: String,
+        attachSite: Boolean,
+        play: PluginPlayResult,
+        plan: WarmPlan,
+        cancelIf: () -> Boolean,
+    ) {
+        val headers = LinkedHashMap<String, String>()
+        plan.headers.forEach { headers[it.name] = it.value }
+        val browser = if (plan.useBrowser) WebViewMediaFetch.forOrigin(appContext, apiOrigin) else null
+        val decrypt = play.decrypt?.takeIf { it.isMp4Cenc && it.key.size == 16 }
+        val owns = { CmsPlayPreheat.playerOwns(play.url) || cancelIf() }
+        if (plan.mode == "cenc" && decrypt != null) {
+            runCatching {
+                CmsCencSessions.warm(
+                    url = play.url,
+                    headers = headers,
+                    browser = browser,
+                    connector = CmsConnector(),
+                    keySet = CmsMp4Cenc.KeySet(decrypt.key, decrypt.kid),
+                    headBytes = CmsCencOpenPlan.WARM_HEAD_BYTES,
+                    cancelIf = owns,
+                )
+            }
+            return
+        }
+        if (plan.mode == "hls" || plan.mode == "hlsAndHead") {
+            runCatching {
+                CmsHlsPreheat.warm(
+                    playlistUrl = play.url,
+                    headers = headers,
+                    browser = browser,
+                    connector = CmsConnector(),
+                    cancelIf = owns,
+                )
+            }
+            if (plan.mode == "hls") return
+        }
+        if (plan.mode == "head" || plan.mode == "hlsAndHead") {
+            runCatching {
+                CmsMediaHeadCache.warm(
+                    url = play.url,
+                    headers = headers,
+                    browser = browser,
+                    connector = CmsConnector(),
+                    headBytes = CmsCencOpenPlan.WARM_HEAD_BYTES,
+                    cancelIf = owns,
+                )
+            }
+        }
+    }
+
+    private fun warmMediaUnlockedLegacy(
         appContext: Context,
         apiOrigin: String,
         attachSite: Boolean,

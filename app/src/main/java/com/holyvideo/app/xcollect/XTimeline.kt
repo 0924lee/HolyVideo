@@ -1,7 +1,16 @@
 package com.holyvideo.app.xcollect
 
+import com.holyvideo.app.business.HostBusinessNative
+import com.holyvideo.app.business.HostBusinessResult
+import com.holyvideo.app.business.strictMap
+import com.holyvideo.app.business.toXLinkedTweetOrNull
+import com.holyvideo.app.business.toXTimelinePage
+import com.holyvideo.app.business.toXUserProfileOrNull
 import com.holyvideo.app.catalog.SourceVariant
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.booleanOrNull
@@ -10,6 +19,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
+import com.holyvideo.app.business.HostBusinessCaller
 
 internal data class XRawVideo(
     val mediaType: String,
@@ -56,7 +66,19 @@ internal object XTimeline {
         """(?i)(?:https?://)?(?:www\.|mobile\.)?(?:x\.com|twitter\.com)/(?:[A-Za-z0-9_]{1,15}|i/web)/status(?:es)?/([0-9]+)""",
     )
 
-    fun user(root: JsonObject): XUserProfile? {
+    fun user(root: JsonObject, caller: HostBusinessCaller = HostBusinessNative): XUserProfile? {
+        when (val outcome = caller.call("xTimeline.user", buildJsonObject { put("root", root.toString()) })) {
+            is HostBusinessResult.Success -> {
+                val mapped = outcome.strictMap("xTimeline.user") { toXUserProfileOrNull(it) }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
+            is HostBusinessResult.Failure -> Unit
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return userLegacy(root)
+    }
+
+    internal fun userLegacy(root: JsonObject): XUserProfile? {
         val result = root.obj("data")?.obj("user")?.obj("result") ?: return null
         if (result.str("__typename") == "UserUnavailable") return null
         val legacy = result.obj("legacy")
@@ -69,7 +91,22 @@ internal object XTimeline {
         return XUserProfile(id, name.removePrefix("@"), locked)
     }
 
-    fun page(root: JsonElement, includeNestedReposts: Boolean = false): XTimelinePage {
+    fun page(root: JsonElement, includeNestedReposts: Boolean = false, caller: HostBusinessCaller = HostBusinessNative): XTimelinePage {
+        when (val outcome = caller.call("xTimeline.page", buildJsonObject {
+            put("root", root.toString())
+            put("includeNestedReposts", includeNestedReposts)
+        })) {
+            is HostBusinessResult.Success -> {
+                val mapped = outcome.strictMap("xTimeline.page") { toXTimelinePage(it) }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
+            is HostBusinessResult.Failure -> Unit
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return pageLegacy(root, includeNestedReposts)
+    }
+
+    internal fun pageLegacy(root: JsonElement, includeNestedReposts: Boolean = false): XTimelinePage {
         val posts = mutableListOf<XRawPost>()
         var cursor: String? = null
         fun walk(element: JsonElement, insideQuote: Boolean) {
@@ -163,7 +200,19 @@ internal object XTimeline {
      * Unwrap a TweetResultByRestId response. The linked post may be wrapped in
      * TweetWithVisibilityResults, be a retweet, or only quote the post with the video.
      */
-    fun linkedTweet(root: JsonObject): XLinkedTweet? {
+    fun linkedTweet(root: JsonObject, caller: HostBusinessCaller = HostBusinessNative): XLinkedTweet? {
+        when (val outcome = caller.call("xTimeline.linkedTweet", buildJsonObject { put("root", root.toString()) })) {
+            is HostBusinessResult.Success -> {
+                val mapped = outcome.strictMap("xTimeline.linkedTweet") { toXLinkedTweetOrNull(it) }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
+            is HostBusinessResult.Failure -> Unit
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return linkedTweetLegacy(root)
+    }
+
+    internal fun linkedTweetLegacy(root: JsonObject): XLinkedTweet? {
         val result = root.obj("data")?.obj("tweetResult")?.obj("result") ?: return null
         val tweet = unwrapTweet(result) ?: return null
         if (isUnavailable(tweet)) return null

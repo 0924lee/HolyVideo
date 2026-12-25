@@ -1,5 +1,14 @@
 package com.holyvideo.app.catalog
 
+import com.holyvideo.app.business.HostBusinessNative
+import com.holyvideo.app.business.HostBusinessResult
+import com.holyvideo.app.business.expectJsonArray
+import com.holyvideo.app.business.expectStringList
+import com.holyvideo.app.business.expectStringValue
+import com.holyvideo.app.business.invalidShape
+import com.holyvideo.app.business.postJson
+import com.holyvideo.app.business.strictMap
+import com.holyvideo.app.business.toParsedFile
 import com.holyvideo.app.pikpak.PikPakPlayback
 import com.holyvideo.app.pikpak.PikPakRef
 import com.holyvideo.app.telegram.TelegramRef
@@ -10,11 +19,15 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
+import kotlinx.serialization.json.put
+import com.holyvideo.app.business.HostBusinessCaller
 
 object CatalogParsers {
     private val json = Json {
@@ -29,22 +42,37 @@ object CatalogParsers {
             """(?i)https?://(?:www\.)?(?:mobile\.)?(?:x|twitter|fxtwitter|vxtwitter)\.com/([^/\s?#)]+)/status/(\d+)""",
     )
 
-    fun parseFile(fileName: String, text: String): ParsedFile {
+    fun parseFile(fileName: String, text: String, caller: HostBusinessCaller = HostBusinessNative): ParsedFile {
+        when (val result = caller.call("catalog.parseFile", buildJsonObject {
+            put("fileName", fileName)
+            put("text", text)
+        })) {
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("catalog.parse") { toParsedFile(it) }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
+            is HostBusinessResult.Failure -> Unit
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return parseFileLegacy(fileName, text)
+    }
+
+    internal fun parseFileLegacy(fileName: String, text: String): ParsedFile {
         val body = text.removePrefix("\uFEFF").replace("\r\n", "\n").replace('\r', '\n')
         val trimmed = body.trim()
         val ext = fileName.substringAfterLast('.', "").lowercase()
         return try {
             when {
                 ext == "json" || trimmed.startsWith("{") || trimmed.startsWith("[") ->
-                    parseJson(fileName, trimmed)
+                    parseJsonLegacy(fileName, trimmed)
                 ext == "csv" || looksLikeCsv(trimmed) ->
-                    parseCsv(fileName, body)
+                    parseCsvLegacy(fileName, body)
                 else ->
-                    parseMarkdown(fileName, body)
+                    parseMarkdownLegacy(fileName, body)
             }
         } catch (error: Exception) {
             ParsedFile(
-                suggestedName = suggestName(fileName, emptyList(), ""),
+                suggestedName = suggestNameLegacy(fileName, emptyList(), ""),
                 format = ext.ifBlank { "unknown" },
                 posts = emptyList(),
                 warnings = listOf("无法解析：${error.message ?: error.javaClass.simpleName}"),
@@ -52,7 +80,22 @@ object CatalogParsers {
         }
     }
 
-    fun parseJson(fileName: String, text: String): ParsedFile {
+    fun parseJson(fileName: String, text: String, caller: HostBusinessCaller = HostBusinessNative): ParsedFile {
+        when (val result = caller.call("catalog.parseJson", buildJsonObject {
+            put("fileName", fileName)
+            put("text", text)
+        })) {
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("catalog.parse") { toParsedFile(it) }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
+            is HostBusinessResult.Failure -> Unit
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return parseJsonLegacy(fileName, text)
+    }
+
+    internal fun parseJsonLegacy(fileName: String, text: String): ParsedFile {
         val warnings = mutableListOf<String>()
         val root = json.parseToJsonElement(text)
         val postsElement: JsonArray = when (root) {
@@ -82,7 +125,7 @@ object CatalogParsers {
                 return@forEachIndexed
             }
             val url = obj.string("url", "post_url", "link").orEmpty()
-            val status = parseStatus(url)
+            val status = parseStatusLegacy(url)
             val postId = obj.string("id", "post_id", "status_id").orEmpty().ifBlank { status?.second.orEmpty() }
             if (postId.isBlank()) {
                 warnings += "第 ${index + 1} 条没有帖子 id，已跳过。"
@@ -116,7 +159,7 @@ object CatalogParsers {
                             array.mapNotNull { element -> (element as? JsonObject)?.let(::readVariant) }
                         }
                     }
-                    val variants = SourceVariants.normalize(rawVariants, if (pikpakItem) "" else mp4, width, height, bitRate)
+                    val variants = SourceVariants.normalizeLegacy(rawVariants, if (pikpakItem) "" else mp4, width, height, bitRate)
                     val playback = if (telegramItem || pikpakItem) {
                         ""
                     } else if (mp4.startsWith("http://") || mp4.startsWith("https://")) {
@@ -146,7 +189,7 @@ object CatalogParsers {
                         mp4Url = playback,
                         bitRate = bitRate,
                         account = account,
-                        postUrl = canonicalPostUrl(account, postId, url),
+                        postUrl = canonicalPostUrlLegacy(account, postId, url),
                         caption = caption,
                         createdAtShanghai = created,
                         possiblySensitive = sensitive,
@@ -156,7 +199,7 @@ object CatalogParsers {
             posts += PostRecord(
                 account = account,
                 postId = postId,
-                postUrl = canonicalPostUrl(account, postId, url),
+                postUrl = canonicalPostUrlLegacy(account, postId, url),
                 caption = caption,
                 createdAtShanghai = created,
                 possiblySensitive = sensitive,
@@ -164,14 +207,29 @@ object CatalogParsers {
             )
         }
         return ParsedFile(
-            suggestedName = suggestName(fileName, posts, metaName),
+            suggestedName = suggestNameLegacy(fileName, posts, metaName),
             format = "json",
             posts = posts,
             warnings = warnings,
         )
     }
 
-    fun parseMarkdown(fileName: String, text: String): ParsedFile {
+    fun parseMarkdown(fileName: String, text: String, caller: HostBusinessCaller = HostBusinessNative): ParsedFile {
+        when (val result = caller.call("catalog.parseMarkdown", buildJsonObject {
+            put("fileName", fileName)
+            put("text", text)
+        })) {
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("catalog.parse") { toParsedFile(it) }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
+            is HostBusinessResult.Failure -> Unit
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return parseMarkdownLegacy(fileName, text)
+    }
+
+    internal fun parseMarkdownLegacy(fileName: String, text: String): ParsedFile {
         val warnings = mutableListOf<String>()
         val posts = mutableListOf<PostRecord>()
         val lines = text.lines()
@@ -204,18 +262,33 @@ object CatalogParsers {
         }
         if (tables == 0) warnings += "没有找到目录表格。"
         return ParsedFile(
-            suggestedName = suggestName(fileName, posts, ""),
+            suggestedName = suggestNameLegacy(fileName, posts, ""),
             format = "markdown",
             posts = posts,
             warnings = warnings,
         )
     }
 
-    fun parseCsv(fileName: String, text: String): ParsedFile {
+    fun parseCsv(fileName: String, text: String, caller: HostBusinessCaller = HostBusinessNative): ParsedFile {
+        when (val result = caller.call("catalog.parseCsv", buildJsonObject {
+            put("fileName", fileName)
+            put("text", text)
+        })) {
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("catalog.parse") { toParsedFile(it) }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
+            is HostBusinessResult.Failure -> Unit
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return parseCsvLegacy(fileName, text)
+    }
+
+    internal fun parseCsvLegacy(fileName: String, text: String): ParsedFile {
         val warnings = mutableListOf<String>()
-        val rows = parseCsvRows(text)
+        val rows = parseCsvRowsLegacy(text)
         if (rows.isEmpty()) {
-            return ParsedFile(suggestName(fileName, emptyList(), ""), "csv", emptyList(), listOf("CSV 是空的。"))
+            return ParsedFile(suggestNameLegacy(fileName, emptyList(), ""), "csv", emptyList(), listOf("CSV 是空的。"))
         }
         val roles = rows.first().map { columnRole(it) }
         if (roles.none { it == "account" } || roles.none { it == "post" || it == "title" || it == "url" }) {
@@ -228,16 +301,32 @@ object CatalogParsers {
             if (record != null) posts += record
         }
         return ParsedFile(
-            suggestedName = suggestName(fileName, posts, ""),
+            suggestedName = suggestNameLegacy(fileName, posts, ""),
             format = "csv",
             posts = posts,
             warnings = warnings,
         )
     }
 
-    fun suggestName(fileName: String, posts: List<PostRecord>, metaName: String): String {
+    fun suggestName(fileName: String, posts: List<PostRecord>, metaName: String, caller: HostBusinessCaller = HostBusinessNative): String {
+        when (val result = caller.call("catalog.suggestName", buildJsonObject {
+            put("fileName", fileName)
+            put("posts", buildJsonArray { posts.forEach { add(postJson(it)) } })
+            put("metaName", metaName)
+        })) {
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("catalog.string") { expectStringValue(it, "catalog.string") }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
+            is HostBusinessResult.Failure -> Unit
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return suggestNameLegacy(fileName, posts, metaName)
+    }
+
+    internal fun suggestNameLegacy(fileName: String, posts: List<PostRecord>, metaName: String): String {
         val meta = metaName.trim()
-        val grouped = groupName(posts)
+        val grouped = groupNameLegacy(posts)
         val base = fileName.substringBeforeLast('.').ifBlank { fileName }.trim()
         if (
             base.equals("videos", true) ||
@@ -252,7 +341,21 @@ object CatalogParsers {
         return base.ifBlank { grouped.ifBlank { "未命名目录" } }
     }
 
-    fun groupName(posts: List<PostRecord>): String {
+    fun groupName(posts: List<PostRecord>, caller: HostBusinessCaller = HostBusinessNative): String {
+        when (val result = caller.call("catalog.groupName", buildJsonObject {
+            put("posts", buildJsonArray { posts.forEach { add(postJson(it)) } })
+        })) {
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("catalog.string") { expectStringValue(it, "catalog.string") }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
+            is HostBusinessResult.Failure -> Unit
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return groupNameLegacy(posts)
+    }
+
+    internal fun groupNameLegacy(posts: List<PostRecord>): String {
         val accounts = posts.map { it.account.lowercase() }.filter { it.isNotBlank() }.toSet()
         if (accounts.isEmpty()) return ""
         return when {
@@ -262,8 +365,24 @@ object CatalogParsers {
         }
     }
 
-    fun canonicalPostUrl(account: String, postId: String, raw: String): String {
-        val status = parseStatus(raw)
+    fun canonicalPostUrl(account: String, postId: String, raw: String, caller: HostBusinessCaller = HostBusinessNative): String {
+        when (val result = caller.call("catalog.canonicalPostUrl", buildJsonObject {
+            put("account", account)
+            put("postId", postId)
+            put("raw", raw)
+        })) {
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("catalog.string") { expectStringValue(it, "catalog.string") }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
+            is HostBusinessResult.Failure -> Unit
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return canonicalPostUrlLegacy(account, postId, raw)
+    }
+
+    internal fun canonicalPostUrlLegacy(account: String, postId: String, raw: String): String {
+        val status = parseStatusLegacy(raw)
         val id = status?.second?.takeIf { it.isNotBlank() }
             ?: postId.takeIf { it.isNotBlank() && it.all(Char::isDigit) }
         if (id.isNullOrBlank()) return raw.trim()
@@ -275,7 +394,29 @@ object CatalogParsers {
         }
     }
 
-    fun parseStatus(raw: String): Pair<String, String>? {
+    fun parseStatus(raw: String, caller: HostBusinessCaller = HostBusinessNative): Pair<String, String>? {
+        when (val result = caller.call("catalog.parseStatus", buildJsonObject { put("raw", raw) })) {
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("catalog.parseStatus") { data ->
+                    when (data) {
+                        is JsonNull -> null
+                        is JsonArray -> {
+                            if (data.size != 2) invalidShape("catalog.parseStatus 应为两项数组")
+                            expectStringValue(data[0], "catalog.parseStatus[0]") to
+                                expectStringValue(data[1], "catalog.parseStatus[1]")
+                        }
+                        else -> invalidShape("catalog.parseStatus 形状")
+                    }
+                }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
+            is HostBusinessResult.Failure -> Unit
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return parseStatusLegacy(raw)
+    }
+
+    internal fun parseStatusLegacy(raw: String): Pair<String, String>? {
         if (raw.isBlank()) return null
         val match = statusPattern.find(raw) ?: return null
         val shortId = match.groupValues[1]
@@ -305,7 +446,7 @@ object CatalogParsers {
         val fromPost = extractLink(postCell.ifBlank { titleCell })
         val fromUrl = extractLink(urlCell)
         val rawUrl = fromUrl.second.ifBlank { fromPost.second }
-        val status = parseStatus(rawUrl)
+        val status = parseStatusLegacy(rawUrl)
         if (status == null) {
             if (row.any { it.isNotBlank() }) {
                 warnings += "第 $lineNo 行没有 x.com / twitter.com 帖子链接，已跳过。"
@@ -320,7 +461,7 @@ object CatalogParsers {
         return PostRecord(
             account = account.ifBlank { urlUser.cleanAccount() },
             postId = postId,
-            postUrl = canonicalPostUrl(account.ifBlank { urlUser }, postId, rawUrl),
+            postUrl = canonicalPostUrlLegacy(account.ifBlank { urlUser }, postId, rawUrl),
             caption = caption,
             createdAtShanghai = time,
             durationLabel = duration,
@@ -397,7 +538,23 @@ object CatalogParsers {
         }
     }
 
-    fun parseCsvRows(text: String): List<List<String>> {
+    fun parseCsvRows(text: String, caller: HostBusinessCaller = HostBusinessNative): List<List<String>> {
+        when (val result = caller.call("catalog.parseCsvRows", buildJsonObject { put("text", text) })) {
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("catalog.parseCsvRows") { data ->
+                    expectJsonArray(data, "catalog.parseCsvRows").mapIndexed { rowIndex, row ->
+                        expectStringList(row, "catalog.parseCsvRows[$rowIndex]")
+                    }
+                }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
+            is HostBusinessResult.Failure -> Unit
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return parseCsvRowsLegacy(text)
+    }
+
+    internal fun parseCsvRowsLegacy(text: String): List<List<String>> {
         val source = text.removePrefix("\uFEFF")
         val rows = mutableListOf<List<String>>()
         val row = mutableListOf<String>()
@@ -477,7 +634,7 @@ object CatalogParsers {
                 height = row.long("height").toInt().coerceAtLeast(0),
                 bitRate = row.long("bit_rate", "bitrate", "bitRate").toInt().coerceAtLeast(0),
                 contentType = if (original) "video/mp4" else "video/mp2t",
-                label = SourceVariants.cleanLabel(label).ifBlank { label.take(24) },
+                label = SourceVariants.cleanLabelLegacy(label).ifBlank { label.take(24) },
             )
         }
         if (built.isNotEmpty()) return built
@@ -511,7 +668,7 @@ object CatalogParsers {
             height = height,
             bitRate = video.long("bit_rate", "bitrate", "bitRate").toInt().coerceAtLeast(0),
             contentType = rawType.takeIf { '/' in it }.orEmpty(),
-            label = SourceVariants.cleanLabel(video.string("label", "name", "quality_label").orEmpty()),
+            label = SourceVariants.cleanLabelLegacy(video.string("label", "name", "quality_label").orEmpty()),
         )
     }
 

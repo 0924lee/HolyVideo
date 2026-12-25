@@ -1,7 +1,21 @@
 package com.holyvideo.app.plugin
 
+import com.holyvideo.app.business.HostBusinessNative
+import com.holyvideo.app.business.HostBusinessResult
+import com.holyvideo.app.business.strictMap
+import com.holyvideo.app.business.toNativeInlineRegistration
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import com.holyvideo.app.business.HostBusinessCaller
 
 /**
  * In-memory host for plugin-supplied HLS playlists.
@@ -26,6 +40,8 @@ object PluginInlinePlaylists {
     private val entries = ConcurrentHashMap<String, Entry>()
 
     fun get(url: String): Entry? = entries[url]
+
+    internal fun snapshot(): Map<String, Entry> = entries.toMap()
 
     fun dropSource(sourceId: String) {
         if (sourceId.isBlank()) return
@@ -65,6 +81,51 @@ object PluginInlinePlaylists {
      * the player asks for them, instead of being guessed onto some host.
      */
     fun register(
+        sourceId: String,
+        playlist: String,
+        baseUrl: String?,
+        children: Map<String, String> = emptyMap(), caller: HostBusinessCaller = HostBusinessNative
+    ): String {
+        val scope = UUID.randomUUID().toString().replace("-", "").take(16)
+        when (val outcome = caller.call("pluginInline.register", buildJsonObject {
+            put("sourceId", sourceId)
+            put("playlist", playlist)
+            if (baseUrl == null) put("baseUrl", JsonNull) else put("baseUrl", baseUrl)
+            put("children", buildJsonArray {
+                children.forEach { (key, value) ->
+                    add(buildJsonArray {
+                        add(JsonPrimitive(key))
+                        add(JsonPrimitive(value))
+                    })
+                }
+            })
+            put("scope", scope)
+        })) {
+            is HostBusinessResult.Success -> {
+                val mapped = outcome.strictMap("pluginInline.register") { toNativeInlineRegistration(it) }
+                if (mapped.isSuccess) {
+                    val registration = mapped.getOrThrow()
+                    registration.entries.forEach { entry ->
+                        putRaw(sourceId, entry.url, entry.body, entry.contentType)
+                    }
+                    return registration.url
+                }
+            }
+            is HostBusinessResult.Failure -> if (outcome.kind == "pluginInput") {
+                throw PluginInputException(outcome.message, outcome.message)
+            }
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return registerLegacy(sourceId, playlist, baseUrl, children)
+    }
+
+    internal fun putRaw(sourceId: String, url: String, body: String, contentType: String) {
+        if (url.isBlank()) return
+        val type = contentType.ifBlank { "application/vnd.apple.mpegurl" }
+        entries[url] = Entry(sourceId, body.toByteArray(Charsets.UTF_8), type)
+    }
+
+    internal fun registerLegacy(
         sourceId: String,
         playlist: String,
         baseUrl: String?,

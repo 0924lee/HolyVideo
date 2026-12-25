@@ -1,9 +1,21 @@
 package com.holyvideo.app.cms
 
+import com.holyvideo.app.business.HostBusinessNative
+import com.holyvideo.app.business.HostBusinessResult
+import com.holyvideo.app.business.expectJsonObject
+import com.holyvideo.app.business.expectStringValue
+import com.holyvideo.app.business.invalidShape
+import com.holyvideo.app.business.objStringList
+import com.holyvideo.app.business.requiredField
+import com.holyvideo.app.business.strictMap
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import java.net.URI
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
+import com.holyvideo.app.business.HostBusinessCaller
 
 /**
  * HLS playlist / key / init / segment warm and a small sliding lookahead.
@@ -153,7 +165,38 @@ internal object CmsHlsPreheat {
         }
     }
 
-    fun extractTargets(playlistText: String, playlistUrl: String, initialSegments: Int = INITIAL_SEGMENTS): Targets {
+    fun extractTargets(playlistText: String, playlistUrl: String, initialSegments: Int = INITIAL_SEGMENTS, caller: HostBusinessCaller = HostBusinessNative): Targets {
+        when (val result = caller.call("cmsHls.extractTargets", buildJsonObject {
+            put("playlistText", playlistText)
+            put("playlistUrl", playlistUrl)
+            put("initialSegments", initialSegments)
+        })) {
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("cmsHls.extractTargets") { data ->
+                    val obj = expectJsonObject(data, "cmsHls.extractTargets")
+                    val what = "cmsHls.extractTargets"
+                    val variantEl = requiredField(obj, "variantUrl", what)
+                    val variant = if (variantEl is JsonNull) {
+                        null
+                    } else {
+                        expectStringValue(variantEl, "$what.variantUrl")
+                    }
+                    Targets(
+                        variantUrl = variant,
+                        assetUrls = objStringList(obj, "assetUrls", what),
+                        segmentUrls = objStringList(obj, "segmentUrls", what),
+                        renditionUrls = objStringList(obj, "renditionUrls", what),
+                    )
+                }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
+            is HostBusinessResult.Failure -> Unit
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return extractTargetsLegacy(playlistText, playlistUrl, initialSegments)
+    }
+
+    internal fun extractTargetsLegacy(playlistText: String, playlistUrl: String, initialSegments: Int = INITIAL_SEGMENTS): Targets {
         val lines = playlistText.replace("\uFEFF", "").split('\n', '\r')
             .map { it.trim() }
             .filter { it.isNotEmpty() }
@@ -232,7 +275,28 @@ internal object CmsHlsPreheat {
         CmsRangeCache.put(url, 0L, body, total, contentType)
     }
 
-    fun guessType(url: String, body: ByteArray): String {
+    fun guessType(url: String, body: ByteArray, caller: HostBusinessCaller = HostBusinessNative): String {
+        when (val result = caller.call("cmsHls.guessType", buildJsonObject {
+            put("url", url)
+            put("isPlaylist", CmsContentSniffer.isPlaylist(body))
+        })) {
+            is HostBusinessResult.Success -> {
+                val mapped = result.strictMap("cmsHls.guessType") { data ->
+                    val value = expectStringValue(data, "cmsHls.guessType")
+                    if (value != TYPE_PLAYLIST && value != TYPE_KEY && value != TYPE_SEGMENT && value != TYPE_INIT) {
+                        invalidShape("cmsHls.guessType=$value")
+                    }
+                    value
+                }
+                if (mapped.isSuccess) return mapped.getOrThrow()
+            }
+            is HostBusinessResult.Failure -> Unit
+            HostBusinessResult.Unavailable -> Unit
+        }
+        return guessTypeLegacy(url, body)
+    }
+
+    internal fun guessTypeLegacy(url: String, body: ByteArray): String {
         if (CmsContentSniffer.isPlaylist(body)) return TYPE_PLAYLIST
         val lower = url.lowercase()
         return when {

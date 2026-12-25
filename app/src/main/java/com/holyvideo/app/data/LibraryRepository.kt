@@ -2,6 +2,17 @@ package com.holyvideo.app.data
 
 import android.content.Context
 import android.net.Uri
+import com.holyvideo.app.business.HostBusinessNative
+import com.holyvideo.app.business.HostBusinessResult
+import com.holyvideo.app.business.clipEntityJson
+import com.holyvideo.app.business.expectBooleanValue
+import com.holyvideo.app.business.expectJsonArray
+import com.holyvideo.app.business.expectStringValue
+import com.holyvideo.app.business.strictMap
+import com.holyvideo.app.business.toClipEntity
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import android.provider.OpenableColumns
 import androidx.room.Room
 import androidx.room.withTransaction
@@ -52,6 +63,7 @@ import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
 import java.nio.charset.Charset
 import java.nio.charset.CodingErrorAction
+import com.holyvideo.app.business.HostBusinessCaller
 
 data class ImportFile(
     val displayName: String,
@@ -738,9 +750,7 @@ class LibraryRepository(
         return grouped
     }
 
-    private fun sideShelf(platform: String): Boolean {
-        return platform == "maccms" || platform == PluginRepository.PLATFORM || platform == "park"
-    }
+    private fun sideShelf(platform: String): Boolean = librarySideShelf(platform)
 
     private suspend fun allocate(desired: String, fileName: String): Pair<String, CatalogEntity?> {
         val catalogs = db.catalogs().all()
@@ -785,32 +795,10 @@ class LibraryRepository(
         storedPath = storedPath,
     )
 
-    private fun preferredCatalogId(catalogs: List<CatalogEntity>): String {
-        return BundledSeed.preferredId(
-            catalogs.map {
-                CatalogChoice(
-                    id = it.id,
-                    name = it.name,
-                    fileName = it.fileName,
-                    bundled = it.sourceKind == "bundled",
-                )
-            },
-        )
-    }
+    private fun preferredCatalogId(catalogs: List<CatalogEntity>): String =
+        libraryPreferredCatalogId(catalogs)
 
-    private fun dedupe(rows: List<ClipEntity>): List<ClipEntity> {
-        val best = linkedMapOf<String, ClipEntity>()
-        val ordered = rows.sortedWith(
-            compareByDescending<ClipEntity> { it.canPlay() }
-                .thenByDescending { it.createdAtEpochMs },
-        )
-        for (row in ordered) {
-            if (row.itemKey !in best) best[row.itemKey] = row
-        }
-        return best.values.sortedWith(
-            compareByDescending<ClipEntity> { it.createdAtEpochMs }.thenBy { it.sortIndex },
-        )
-    }
+    private fun dedupe(rows: List<ClipEntity>): List<ClipEntity> = libraryDedupeRows(rows)
 
     companion object {
         private const val MAX_BYTES = 32 * 1024 * 1024
@@ -912,3 +900,94 @@ private fun FeedClip.toEntity(catalogId: String): ClipEntity = ClipEntity(
     sortIndex = sortIndex,
     variantsJson = SourceVariants.encode(variants),
 )
+
+
+internal fun libraryDedupeRows(rows: List<ClipEntity>, caller: HostBusinessCaller = HostBusinessNative): List<ClipEntity> {
+    when (val result = caller.call("libraryRepository.dedupe", buildJsonObject {
+        put("rows", buildJsonArray { rows.forEach { add(clipEntityJson(it)) } })
+    })) {
+        is HostBusinessResult.Success -> {
+            val mapped = result.strictMap("libraryRepository.dedupe") { data ->
+                expectJsonArray(data, "libraryRepository.dedupe").map { toClipEntity(it) }
+            }
+            if (mapped.isSuccess) return mapped.getOrThrow()
+        }
+        is HostBusinessResult.Failure -> Unit
+        HostBusinessResult.Unavailable -> Unit
+    }
+    return libraryDedupeRowsLegacy(rows)
+}
+
+internal fun libraryDedupeRowsLegacy(rows: List<ClipEntity>): List<ClipEntity> {
+    val best = linkedMapOf<String, ClipEntity>()
+    val ordered = rows.sortedWith(
+        compareByDescending<ClipEntity> { it.canPlay() }
+            .thenByDescending { it.createdAtEpochMs },
+    )
+    for (row in ordered) {
+        if (row.itemKey !in best) best[row.itemKey] = row
+    }
+    return best.values.sortedWith(
+        compareByDescending<ClipEntity> { it.createdAtEpochMs }.thenBy { it.sortIndex },
+    )
+}
+
+internal fun librarySideShelf(platform: String, caller: HostBusinessCaller = HostBusinessNative): Boolean {
+    when (val result = caller.call("libraryRepository.sideShelf", buildJsonObject {
+        put("platform", platform)
+    })) {
+        is HostBusinessResult.Success -> {
+            val mapped = result.strictMap("libraryRepository.sideShelf") {
+                expectBooleanValue(it, "libraryRepository.sideShelf")
+            }
+            if (mapped.isSuccess) return mapped.getOrThrow()
+        }
+        is HostBusinessResult.Failure -> Unit
+        HostBusinessResult.Unavailable -> Unit
+    }
+    return librarySideShelfLegacy(platform)
+}
+
+internal fun librarySideShelfLegacy(platform: String): Boolean {
+    return platform == "maccms" || platform == PluginRepository.PLATFORM || platform == "park"
+}
+
+internal fun libraryPreferredCatalogId(catalogs: List<CatalogEntity>, caller: HostBusinessCaller = HostBusinessNative): String {
+    when (val result = caller.call("libraryRepository.preferredCatalogId", buildJsonObject {
+        put("catalogs", buildJsonArray {
+            catalogs.forEach {
+                add(buildJsonObject {
+                    put("id", it.id)
+                    put("name", it.name)
+                    put("fileName", it.fileName)
+                    put("bundled", it.sourceKind == "bundled")
+                })
+            }
+        })
+    })) {
+        is HostBusinessResult.Success -> {
+            val mapped = result.strictMap("libraryRepository.preferredCatalogId") { data ->
+                val value = expectStringValue(data, "libraryRepository.preferredCatalogId")
+                if (value.isBlank()) com.holyvideo.app.business.invalidShape("libraryRepository.preferredCatalogId 为空")
+                value
+            }
+            if (mapped.isSuccess) return mapped.getOrThrow()
+        }
+        is HostBusinessResult.Failure -> Unit
+        HostBusinessResult.Unavailable -> Unit
+    }
+    return libraryPreferredCatalogIdLegacy(catalogs)
+}
+
+internal fun libraryPreferredCatalogIdLegacy(catalogs: List<CatalogEntity>): String {
+    return BundledSeed.preferredId(
+        catalogs.map {
+            CatalogChoice(
+                id = it.id,
+                name = it.name,
+                fileName = it.fileName,
+                bundled = it.sourceKind == "bundled",
+            )
+        },
+    )
+}
